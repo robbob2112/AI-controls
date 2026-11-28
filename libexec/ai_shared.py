@@ -947,6 +947,19 @@ for(const client of await self.clients.matchAll({type:'window'})) client.navigat
     return True
 
 
+def external_search(c, chat_id, query, permissions):
+    ai_permissions.require("search_web", permissions)
+    try:
+        return "Google Search", ai_google_grounding.search(query, permissions)
+    except (OSError, ValueError, http.client.HTTPException) as google_error:
+        if isinstance(google_error, FileNotFoundError):
+            add(c, chat_id, "Search setup", "Google Search needs an API key on this server.")
+        try:
+            return "DuckDuckGo", ai_public_web.search(query, permissions)
+        except (OSError, ValueError, http.client.HTTPException) as fallback_error:
+            raise ValueError(f"Google Search: {google_error}. DuckDuckGo: {fallback_error}") from None
+
+
 def reply(c, chat):
     global CURRENT_PERMISSIONS
     chat = dict(chat)
@@ -957,6 +970,14 @@ def reply(c, chat):
         (chat["id"],),
     ).fetchone()
     latest_text = latest["body"] if latest else ""
+    if latest_text.lower().startswith("/search "):
+        try:
+            provider, result = external_search(c, chat["id"], latest_text[8:], CURRENT_PERMISSIONS)
+            add(c, chat["id"], provider, json.dumps(result))
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            add(c, chat["id"], "assistant", str(error))
+        c.commit()
+        return
     selection = ai_model_routing.select(
         latest_text,
         ai_model_routing.mode(c, chat["id"]),
@@ -1365,18 +1386,7 @@ def reply(c, chat):
                 elif function["name"] == "search_web":
                     ai_permissions.require("search_web", CURRENT_PERMISSIONS)
                     query = function["arguments"]["query"]
-                    try:
-                        search_result = ai_google_grounding.search(query, CURRENT_PERMISSIONS)
-                        provider = "Google Search"
-                    except (OSError, ValueError, http.client.HTTPException) as google_error:
-                        if isinstance(google_error, FileNotFoundError):
-                            add(c, chat["id"], "Search setup", "Google Search needs an API key on this server.")
-                            c.commit()
-                        try:
-                            search_result = ai_public_web.search(query, CURRENT_PERMISSIONS)
-                            provider = "DuckDuckGo"
-                        except (OSError, ValueError, http.client.HTTPException) as fallback_error:
-                            raise ValueError(f"Google Search: {google_error}. DuckDuckGo: {fallback_error}") from None
+                    provider, search_result = external_search(c, chat["id"], query, CURRENT_PERMISSIONS)
                     add(c, chat["id"], provider, json.dumps(search_result))
                     for skipped in calls[call_index:]:
                         tool_name = skipped["function"]["name"]
