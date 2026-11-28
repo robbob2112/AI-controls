@@ -48,3 +48,7 @@ Run checks locally before pushing. This repository does not require GitHub CI.
 AI Chat, Model Control, and Benchmark Control share one installed-model catalog. It reads the Ollama registry, registered llama.cpp presets, and the optional LittleBit service live. There is no second installed-model database to reconcile. An imported model is registered in Ollama and appears in the shared catalog when its capabilities can be detected.
 
 Model Control searches Ollama, Hugging Face GGUF, ModelScope GGUF, and GitHub release GGUF. For ModelScope and GitHub, you can enter a specific public repository as `owner/repository`. These sources import supported single-file GGUF assets into Ollama. Catalog discovery is separate from the installed inventory.
+
+### External web search
+
+Enable Internet for the conversation. Google Search uses Gemini Flash-Lite and shows the provider's original answer, citations, and suggestions. Create a Gemini key in a project with Search grounding access, then place it in `/etc/ai-controls/gemini-search.key` on the server. Make the file readable only by the administrator and the chat service account. Keep it out of Git. If the project uses prepaid billing, consult the billing settings before enabling auto-reload. DuckDuckGo HTML is the fallback and may require human verification. Restricted conversations must allow `generativelanguage.googleapis.com` and/or `html.duckduckgo.com` for the corresponding providers.

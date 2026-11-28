@@ -1281,6 +1281,75 @@
         }
       }
 
+function renderSearchResult(message, article){
+ const data=JSON.parse(message.body);
+ if(message.role==='Google Search'){
+  for(const block of data.blocks){
+   const output=document.createElement('pre'), text=Array.from(block.text);
+   let start=0;
+   const citations=(block.annotations||[]).filter(item=>item.type==='url_citation')
+    .sort((a,b)=>a.end_index-b.end_index);
+   for(const item of citations){
+    const end=item.end_index;
+    if(!Number.isInteger(end)||end<start||end>text.length)continue;
+    output.append(text.slice(start,end).join(''));start=end;
+    const link=searchSourceLink(item.url,'['+(item.title||'Source')+']');
+    if(link)output.append(link);
+   }
+   output.append(text.slice(start).join(''));article.append(output);
+  }
+  for(const suggestion of data.suggestions){
+   const frame=document.createElement('iframe');
+   frame.title='Google Search suggestions';
+   frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');
+   frame.style.cssText='width:100%;height:10rem;border:0';
+   frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\';style-src \'unsafe-inline\';img-src data:;form-action \'none\'"><base target="_blank">'+suggestion.replace(/<a\s/gi,'<a rel="noopener noreferrer" ');
+   article.append(frame);
+  }
+ }else{
+  const list=document.createElement('ul');
+  for(const item of data.results){
+   const link=searchSourceLink(item.url,item.title);
+   if(link){const row=document.createElement('li');row.append(link);list.append(row)}
+  }
+  article.append(list);
+ }
+}
+function searchSourceLink(url,title){
+ try{
+  const destination=new URL(url);
+  if(!['https:','http:'].includes(destination.protocol)||destination.username||destination.password)return null;
+  const link=document.createElement('a');
+  link.href=destination.href;link.textContent=title;link.target='_blank';link.rel='noopener noreferrer';
+  return link;
+ }catch{return null}
+}
+
+      const shownSearchSetup = new Set();
+      function offerSearchSetup(message, article) {
+        const open = document.createElement("button");
+        open.textContent = "Set up Google Search";
+        open.onclick = () => {
+          const dialog = document.createElement("dialog");
+          const heading = document.createElement("h2");
+          heading.textContent = "Set up Google Search";
+          const directions = document.createElement("p");
+          directions.textContent = "Create a Gemini API key for a project that supports Google Search grounding. On the server, put the key in /etc/ai-controls/gemini-search.key and grant read access to the chat service account. Keep the key out of chat and version control. Enable Internet for this conversation, then retry.";
+          const studio = searchSourceLink("https://aistudio.google.com/apikey", "Open Google AI Studio");
+          const close = document.createElement("button");
+          close.textContent = "Close";
+          close.onclick = () => dialog.close();
+          dialog.addEventListener("close", () => dialog.remove());
+          dialog.append(heading, directions, studio, close);
+          document.body.append(dialog);
+          dialog.showModal();
+        };
+        article.append(open);
+        if (!shownSearchSetup.has(message.id) && !document.querySelector("dialog[open]")) {
+          shownSearchSetup.add(message.id);
+          open.click();
+        }
+      }
       function renderMessages(messages) {
         const scroll = $("scroll"),
           atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
@@ -1342,7 +1411,11 @@
           article.append(heading);
           const pre = document.createElement("pre");
           pre.textContent = message.body;
-          if (message.role === "error") {
+          if (["Google Search", "DuckDuckGo"].includes(message.role)) {
+            renderSearchResult(message, article);
+          } else if (message.role === "Search setup") {
+            offerSearchSetup(message, article);
+          } else if (message.role === "error") {
             let summary =
                 "AI could not finish this response. Your messages and workspace files are saved. Send a follow-up to continue.",
               technical = message.body;
