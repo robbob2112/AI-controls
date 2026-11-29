@@ -719,7 +719,16 @@
     <div id="layout"
       ><aside
         ><button id="new" type="button">+ New conversation</button
-        ><nav id="chats" aria-label="Conversations"></nav
+        ><div>
+          <label>Sort <select id="chatSort">
+            <option value="recent">Most recent</option>
+            <option value="name">Name</option>
+          </select></label>
+          <label>Project <select id="sidebarProject"></select></label>
+          <button id="newSidebarProject" type="button">New project</button>
+          <label id="moveSidebarChatLabel">Move chat <select id="moveSidebarChat"></select></label>
+        </div>
+        <nav id="chats" aria-label="Conversations"></nav>
         ><p class="note"
           >Complete conversations are stored on {{AI_NAME}} and shared across devices signed in to
           your {{AI_NAME}} account.</p
@@ -1374,6 +1383,19 @@ function searchSourceLink(url,title){
           const heading = document.createElement("div");
           heading.className = "reply-header";
           heading.append(label);
+          if (typeof message.created === "number" && Number.isFinite(message.created)) {
+            const date = new Date(message.created * 1000);
+            if (Number.isFinite(date.getTime())) {
+              const timestamp = document.createElement("time");
+              timestamp.dateTime = date.toISOString();
+              timestamp.textContent = date.toLocaleString();
+              heading.append(timestamp);
+            }
+          } else {
+            const timestamp = document.createElement("small");
+            timestamp.textContent = "Date unavailable";
+            heading.append(timestamp);
+          }
           if ((message.role.startsWith("assistant") || message.role === "Codex") && message.body) {
             const copy = document.createElement("button");
             copy.type = "button";
@@ -1519,6 +1541,78 @@ function searchSourceLink(url,title){
         $("history").replaceChildren(...nodes);
         if (atEnd || !signature) scroll.scrollTop = scroll.scrollHeight;
       }
+      let sidebarProjects = [];
+      const projectFilter = $("sidebarProject");
+      const projectTarget = $("moveSidebarChat");
+      const chatSort = $("chatSort");
+      let selectedProject = "";
+      chatSort.value = localStorage.getItem("ai-chat-sort") === "name" ? "name" : "recent";
+
+      function renderSidebar() {
+        const projects = sidebarProjects.map((project) => [project.id, project.name]);
+        if (selectedProject && selectedProject !== "unassigned"
+          && !sidebarProjects.some((project) => project.id === selectedProject)) {
+          selectedProject = "";
+        }
+        const signature = JSON.stringify([current, creating, chats, projects, selectedProject, chatSort.value]);
+        const nav = $("chats");
+        if (nav.dataset.signature === signature) return;
+        nav.dataset.signature = signature;
+        projectFilter.replaceChildren(
+          ...[["", "All chats"], ["unassigned", "No project"], ...projects]
+            .map(([id, name]) => new Option(name, id)),
+        );
+        projectFilter.value = selectedProject;
+        const activeChat = chats.find((chat) => chat.id === current);
+        projectTarget.replaceChildren(
+          ...[["", "No project"], ...projects].map(([id, name]) => new Option(name, id)),
+        );
+        projectTarget.value = activeChat?.sidebar_project || "";
+        $("moveSidebarChatLabel").hidden = creating || !activeChat;
+        const shown = chats.filter((chat) =>
+          !selectedProject || (chat.sidebar_project || "unassigned") === selectedProject,
+        );
+        if (chatSort.value === "name") shown.sort((a, b) => a.name.localeCompare(b.name));
+        nav.replaceChildren(...shown.map((chat) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = chat.name;
+          button.dataset.chat = chat.id;
+          button.setAttribute("aria-current", String(!creating && chat.id === current));
+          button.onclick = () => choose(chat.id);
+          return button;
+        }));
+      }
+
+      projectFilter.onchange = () => {
+        selectedProject = projectFilter.value;
+        renderSidebar();
+      };
+      chatSort.onchange = () => {
+        localStorage.setItem("ai-chat-sort", chatSort.value);
+        renderSidebar();
+      };
+      $("newSidebarProject").onclick = async () => {
+        const name = prompt("Project name");
+        if (!name?.trim()) return;
+        try {
+          await api({ op: "create_sidebar_project", name });
+          await refresh(true);
+        } catch (error) {
+          messageError(error);
+        }
+      };
+      projectTarget.onchange = async () => {
+        const id = current;
+        try {
+          await api({ op: "move_sidebar_chat", id, project: projectTarget.value });
+        } catch (error) {
+          projectTarget.value = chats.find((chat) => chat.id === current)?.sidebar_project || "";
+          messageError(error);
+        }
+        await refresh(true);
+      };
+
       async function refresh(force = false) {
         if (refreshing && !force) return;
         refreshing = true;
@@ -1537,25 +1631,8 @@ function searchSourceLink(url,title){
             await choose(chats[0].id);
             return;
           }
-          const navSignature = JSON.stringify(chats);
-          if ($("chats").dataset.signature !== navSignature) {
-            $("chats").replaceChildren(
-              ...chats.map((chat) => {
-                const button = document.createElement("button");
-                button.type = "button";
-                button.textContent = chat.name;
-                button.dataset.chat = chat.id;
-                button.onclick = () => choose(chat.id);
-                return button;
-              }),
-            );
-            $("chats").dataset.signature = navSignature;
-          }
-          for (const button of $("chats").children)
-            button.setAttribute(
-              "aria-current",
-              String(!creating && button.dataset.chat === current),
-            );
+          sidebarProjects = result.sidebar_projects || [];
+          renderSidebar();
           const chat = chats.find((c) => c.id === current),
             monitor =
               chat &&
@@ -2378,7 +2455,7 @@ function searchSourceLink(url,title){
       function dismissNoticeButton(kind, id) {
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = "Dismiss";
+        button.textContent = "Clear";
         button.title = "Clear this notice on your devices; saved history is kept";
         const chat = current;
         button.onclick = async () => {
@@ -2508,7 +2585,7 @@ function searchSourceLink(url,title){
           patch.textContent = review.diff;
           details.append(summary, patch);
           card.append(title, message, actions, details);
-          if (review.state === "pushed") card.append(dismissNoticeButton("approval", review.id));
+          if (review.notice_id) card.append(dismissNoticeButton("approval", review.notice_id));
           dock.append(card);
         }
         for (const deployment of labDeployments) {

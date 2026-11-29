@@ -73,6 +73,12 @@ def setup():
             CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY,msg TEXT UNIQUE,state TEXT DEFAULT 'pending');
             CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT,state TEXT,error TEXT,created REAL);
             CREATE INDEX IF NOT EXISTS messages_chat_seq ON messages(chat,seq);
+            CREATE TABLE IF NOT EXISTS sidebar_projects(
+                id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE
+            );
+            CREATE TABLE IF NOT EXISTS sidebar_project_chats(
+                chat TEXT PRIMARY KEY, project TEXT NOT NULL
+            );
         """
         )
         ai_steering.setup(c)
@@ -553,11 +559,10 @@ for(const client of await self.clients.matchAll({type:'window'})) client.navigat
                 )
                 notice_id = ai_notices.repository_id(repository, permissions["auto_commit"])
                 completed = [
-                    a
+                    dict(a, notice_id=ai_notices.approval_id(a))
                     for a in completed
-                    if not (
-                        a["state"] == "pushed" and ai_notices.hidden(c, chat, "approval", a["id"])
-                    )
+                    if not ai_notices.hidden(c, chat, "approval", ai_notices.approval_id(a))
+                    and not (a["state"] == "pushed" and ai_notices.hidden(c, chat, "approval", a["id"]))
                 ]
                 deployments = (
                     studio("lab_deployments", workspace=row["workspace"], permissions=permissions)
@@ -605,6 +610,9 @@ for(const client of await self.clients.matchAll({type:'window'})) client.navigat
                             else None
                         ),
                         progress=ai_chat_runtime.state(c, chat),
+                        sidebar_projects=[
+                            dict(r) for r in c.execute("SELECT * FROM sidebar_projects ORDER BY name")
+                        ],
                         chats=[
                             dict(
                                 dict(r),
@@ -612,7 +620,18 @@ for(const client of await self.clients.matchAll({type:'window'})) client.navigat
                                 gpu_affinity=ai_model_routing.affinity(c, r["id"]),
                                 permissions=ai_permissions.get(c, r["id"]),
                             )
-                            for r in c.execute("SELECT * FROM chats ORDER BY rowid DESC")
+                            for r in c.execute(
+                                """
+                                SELECT chats.*, sidebar_project_chats.project AS sidebar_project,
+                                       (SELECT MAX(created) FROM messages
+                                        WHERE messages.chat = chats.id AND
+                                        role IN ('user', 'assistant', 'Codex', 'search-provider'))
+                                       AS last_activity
+                                FROM chats LEFT JOIN sidebar_project_chats
+                                    ON sidebar_project_chats.chat = chats.id
+                                ORDER BY last_activity DESC, chats.rowid DESC
+                                """
+                            )
                         ],
                         messages=[
                             dict(dict(r), attachments=ai_attachments.for_message(c, r["id"]))
@@ -649,6 +668,31 @@ for(const client of await self.clients.matchAll({type:'window'})) client.navigat
                 )
             elif op == "restore_notices":
                 ai_notices.restore(c, chat)
+            elif op == "create_sidebar_project":
+                name = data.get("name")
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+                    raise ValueError("Enter a project name of 1 to 80 characters")
+                if not c.execute(
+                    "INSERT OR IGNORE INTO sidebar_projects VALUES(?,?)",
+                    (str(uuid.uuid4()), name.strip()),
+                ).rowcount:
+                    raise ValueError("A project with that name already exists")
+            elif op == "move_sidebar_chat":
+                if not c.execute("SELECT 1 FROM chats WHERE id=?", (chat,)).fetchone():
+                    raise ValueError("Conversation not found")
+                project = data.get("project")
+                if project == "":
+                    c.execute("DELETE FROM sidebar_project_chats WHERE chat=?", (chat,))
+                elif isinstance(project, str) and c.execute(
+                    "SELECT 1 FROM sidebar_projects WHERE id=?", (project,)
+                ).fetchone():
+                    c.execute(
+                        "INSERT INTO sidebar_project_chats VALUES(?,?) "
+                        "ON CONFLICT(chat) DO UPDATE SET project=excluded.project",
+                        (chat, project),
+                    )
+                else:
+                    raise ValueError("Project not found")
             elif op == "upload_attachment":
                 attachment = ai_attachments.upload(
                     c, chat, data.get("name", ""), data.get("data", "")

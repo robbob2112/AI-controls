@@ -42,6 +42,11 @@ def repository_id(repository, automatic):
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
 
 
+def approval_id(record):
+    state = (record["id"], record["state"], record.get("commit"))
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
 def save(c, chat, kind, notice):
     c.execute(
         "INSERT OR IGNORE INTO dismissed_notices VALUES(?,?,?,?)", (chat, kind, notice, time.time())
@@ -60,10 +65,11 @@ def dismiss(c, chat, kind, notice, studio, permissions):
             raise ValueError("This is not a dismissible notice in this conversation")
     elif kind == "approval":
         records = studio("approvals", workspace=row["workspace"], permissions=permissions)
-        if not any(a["id"] == notice and a["state"] == "pushed" for a in records):
-            raise ValueError(
-                "Only completed pushed confirmations can be dismissed; active reviews stay available"
-            )
+        if not any(
+            a["state"] in ("committed", "pushed") and approval_id(a) == notice
+            for a in records
+        ):
+            raise ValueError("Commit review changed. Refresh before clearing it")
     elif kind == "repository":
         repository = studio(
             "repository_status", workspace=row["workspace"], permissions=permissions
