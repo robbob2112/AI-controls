@@ -726,6 +726,12 @@
           </select></label>
           <label>Project <select id="sidebarProject"></select></label>
           <button id="newSidebarProject" type="button">New project</button>
+          <form id="sidebarProjectForm" hidden>
+            <label>Project name <input id="sidebarProjectName" required maxlength="80"></label>
+            <button id="saveSidebarProject" type="submit">Create</button>
+            <button id="cancelSidebarProject" type="button">Cancel</button>
+            <p id="sidebarProjectError" role="alert" hidden></p>
+          </form>
           <label id="moveSidebarChatLabel">Move chat <select id="moveSidebarChat"></select></label>
         </div>
         <nav id="chats" aria-label="Conversations"></nav>
@@ -1592,14 +1598,42 @@ function searchSourceLink(url,title){
         localStorage.setItem("ai-chat-sort", chatSort.value);
         renderSidebar();
       };
-      $("newSidebarProject").onclick = async () => {
-        const name = prompt("Project name");
-        if (!name?.trim()) return;
+      const projectForm = $("sidebarProjectForm");
+      const projectName = $("sidebarProjectName");
+      const projectError = $("sidebarProjectError");
+      function closeSidebarProject() {
+        projectForm.reset();
+        projectError.hidden = true;
+        projectForm.hidden = true;
+        $("newSidebarProject").focus();
+      }
+      $("newSidebarProject").onclick = () => {
+        projectForm.hidden = false;
+        projectName.focus();
+      };
+      $("cancelSidebarProject").onclick = closeSidebarProject;
+      projectForm.onsubmit = async (event) => {
+        event.preventDefault();
+        const name = projectName.value.trim();
+        projectError.hidden = true;
+        if (!name) {
+          projectError.textContent = "Enter a project name.";
+          projectError.hidden = false;
+          projectName.focus();
+          return;
+        }
+        const save = $("saveSidebarProject");
+        const cancel = $("cancelSidebarProject");
+        save.disabled = cancel.disabled = true;
         try {
           await api({ op: "create_sidebar_project", name });
+          closeSidebarProject();
           await refresh(true);
         } catch (error) {
-          messageError(error);
+          projectError.textContent = error.message;
+          projectError.hidden = false;
+        } finally {
+          save.disabled = cancel.disabled = false;
         }
       };
       projectTarget.onchange = async () => {

@@ -12,3 +12,4 @@ Added Google Search grounding with direct display and source labels, DuckDuckGo 
 
 - Ordered chats by visible activity, added name sorting and project assignment, and displayed saved message timestamps in the viewer timezone.
 - Added Clear controls for repository and committed push notices using existing dismissal storage.
+- Replaced the browser project-name prompt with an inline form for embedded browsers.
