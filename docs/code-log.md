@@ -7,3 +7,7 @@
 ### 2026-11-28
 
 Added Google Search grounding with direct display and source labels, DuckDuckGo HTML fallback, and a setup dialog for installations without a Gemini credential. The credential stays outside version control.
+
+## 2026-12-04 — Standardized benchmark results
+
+Published the dashboard page and read-only route for standardized coding benchmark results. The dashboard links to the page, which reads results from the local benchmark runner.

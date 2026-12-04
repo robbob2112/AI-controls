@@ -273,6 +273,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 self.send_json(503, {"error": "Worker status unavailable"})
             return
+        if url.path == "/api/standardized-benchmarks":
+            try:
+                data = json.loads(
+                    pathlib.Path("/var/lib/hal-benchmarks/standardized/latest.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+            except FileNotFoundError:
+                data = {"suites": []}
+            except (OSError, ValueError):
+                return self.send_json(503, {"error": "Benchmark results unavailable"})
+            return self.send_json(200, data)
         if url.path == "/api/benchmarks":
             self.send_json(200, benchmark_payload())
             return
@@ -345,6 +357,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/b65-sustained": "b65-sustained.html",
             "/b65-sustained.js": "b65-sustained.js",
             "/benchmarks": "benchmarks.html",
+            "/standardized-benchmarks": "standardized-benchmarks.html",
+            "/standardized-benchmarks.js": "standardized-benchmarks.js",
             "/benchmarks/": "benchmarks.html",
             "/benchmarks.js": "benchmarks.js",
             "/benchmarks.css": "benchmarks.css",
