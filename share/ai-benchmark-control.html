@@ -13,7 +13,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
  .helpTip{display:none;position:absolute;z-index:5;top:100%;left:0;width:min(16rem,72vw);padding:.55rem .7rem;background:#0b1520;border:1px solid #5e768a;border-radius:8px;font-size:.85rem;box-shadow:0 4px 12px #0006}
  .helpBadge:hover+.helpTip,.helpBadge:focus+.helpTip,.helpTip:hover{display:block}
  .settingField>select,.settingField>input{width:100%;box-sizing:border-box;margin-top:6px}
-</style><script src="/llama/benchmark-control.js?v=normiebench-public-send" defer></script></head><body><main>
+</style><script src="/llama/benchmark-control.js?v=normiebench-fan-override" defer></script></head><body><main>
 <nav><a href="/llama/model-control">Model Control</a><a href="/llama/">HAL chat</a><a href="http://192.0.2.10/benchmarks">Benchmark results</a></nav>
 <h1>Benchmark Control</h1>
 <p id="availability" class="muted"></p><p id="announcement" role="status"></p>
@@ -29,6 +29,13 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
 <label>Earliest start · Mountain time<input id="schedule" type="datetime-local"></label>
 <label id="rearSetting" hidden>Rear fan duty (%)<input id="rearPercent" type="number" min="1" max="100" placeholder="Automatic"></label><label>Cooldown<select id="cooldown"><option value="30">To starting temperature · up to 30 min</option><option value="20">To starting temperature · up to 20 min</option><option value="10">To starting temperature · up to 10 min</option><option value="0">None</option></select></label>
 </div><details open><summary>Advanced backend settings</summary><div id="advanced" class="grid"></div></details>
+<div>
+  <label><input id="benchmark-fan-override" type="checkbox"> Override fan speed for this test <span title="Sets a fan target for the chassis and supported GPUs assigned to this test. Thermal protection takes priority, and the previous policy resumes after the test.">ⓘ</span></label>
+  <label>Fan speed <select id="benchmark-fan-percent" disabled>
+    <option>10%</option><option>20%</option><option>30%</option><option>40%</option><option>50%</option>
+    <option>60%</option><option selected>70%</option><option>80%</option><option>90%</option><option>100%</option>
+  </select></label>
+</div>
 <label id="normie-json-row">Load benchmark JSON <input id="normie-json" type="file" accept=".json,application/json"></label>
 <pre id="normie-import-notes" role="status" hidden></pre>
 <div id="normie-default-controls">

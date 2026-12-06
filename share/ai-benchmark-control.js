@@ -380,6 +380,20 @@ const gpu = by("gpu");
 const model = by("model");
 const form = by("create");
 by("createButton").parentElement.after(by("normie-status"),by("normie-plan"));
+const fanOverride = by("benchmark-fan-override");
+const fanPercent = by("benchmark-fan-percent");
+fanOverride.onchange = () => {
+  fanPercent.disabled = !fanOverride.checked;
+  if (fanOverride.checked) by("parallel").checked = false;
+};
+
+function fanTuning() {
+  return fanOverride.checked ? {fan_percent:Number.parseInt(fanPercent.value,10)} : {};
+}
+
+const originalMutate = mutate;
+mutate = details => originalMutate(details.op === "create" && fanOverride.checked ?
+  {...details,...fanTuning(),parallel:false} : details);
 const knobs = ["threads","batch","microbatch","flash","kv","gpu_layers","load_mode","sycl_graph","sycl_xmx"];
 const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed","max_tokens"];
 const numericChoices = {
@@ -530,6 +544,7 @@ function selection() {
   const selected = value==="both"||value==="compare" ? Object.values(pci) : (address ? [address] : []);
   const data = {
     model:model.value, backend:backend.value, gpus:selected, compare:value==="compare",
+    ...fanTuning(),
     placement:by("placement").value, cooldown_seconds: Number(by("cooldown").value)*60,
     not_before: by("placement").value!=="now" ? scheduled(by("schedule").value) : null,
     split:value==="both"?by("normie-split").value.trim():"",
@@ -718,7 +733,9 @@ form.onsubmit = async event => {
     if (revision !== previewRevision) return;
     requestFingerprint=preview.fingerprint;
     previewModel=data;
-    by("normie-plan").textContent=JSON.stringify(preview.plans || preview.plan,null,2);
+    const plan = preview.plans || preview.plan;
+    by("normie-plan").textContent=JSON.stringify(fanOverride.checked ?
+      {fan_target_percent:data.fan_percent,workload:plan} : plan,null,2);
     by("normie-plan").hidden=false;
     describe("Review the workload below, then choose Queue reviewed benchmark.");
   } catch(error) { describe(error.message); }

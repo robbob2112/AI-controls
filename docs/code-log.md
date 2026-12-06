@@ -17,3 +17,4 @@ Published the dashboard page and read-only route for standardized coding benchma
 - Added local NormieBench and coding suites to Benchmark Control, with durable queueing, reviewed plans, installed models, and GPU discovery.
 - Added JSON import, per-model defaults, and date-grouped AI Benchmarks results with direct links to local reports.
 - Added offline public-reference preparation and explicit review before the optional submission.
+- Added opt-in, per-test cooling controls with 10–100% targets, a 70% initial selection, thermal safety, and automatic restoration.

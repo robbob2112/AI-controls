@@ -149,6 +149,7 @@ def build_entries(data,gpu,placement):
          'pair_id':pair,'tuning':data.get('tuning',{})}
     if profile!='radeon-vulkan':job['gpu']=gpu
     if data.get('parallel',False):job['parallel']=data['parallel']
+    if 'fan_percent' in data:job['fan_percent']=data['fan_percent']
     if data.get('rear_percent') is not None:
         if profile!='radeon-vulkan':raise ValueError('Rear fan duty is available for timed Radeon Vulkan tests')
         job['rear_percent']=data['rear_percent']

@@ -14,6 +14,7 @@ import subprocess
 import time
 import uuid
 import ai_bench_tuning
+import benchmark_fan_override as benchmark_fans
 from ai_model_catalog import NATIVE_PREFIX
 from ai_benchmark_gpu_clear import clear_gpu
 
@@ -101,6 +102,8 @@ def validate(spec):
             'notes' in spec and not isinstance(spec['notes'],str)):
         raise ValueError('label and notes must be text')
     if kind=='benchmark':
+        benchmark_fans.validate(spec)
+        if 'fan_percent' in spec:common.add('fan_percent')
         profile=spec.get('profile')
         if profile == 'local-suite':
             from ai_local_queue_profile import validate_job
@@ -294,12 +297,14 @@ class Queue:
             unit='hal-queue-b65-1-infer.service'
             env.update(HAL_BENCH_PORT='11454',HAL_BENCH_UNIT=unit)
         if gpu=='cpu':unit=ai_bench_tuning.LITTLEBIT_UNIT
+        benchmark_fans.renew(spec,folder.name,write_json)
         with (folder/'runner.log').open('w') as log:
             process = subprocess.Popen(['/usr/bin/python3',str(PROFILES/(spec['profile']+'.py')),str(clean)],
                                        stdout=log,stderr=subprocess.STDOUT,env=env,start_new_session=True)
             deadline=time.monotonic()+spec.get('duration_seconds',spec.get('timeout_seconds',0))+440
             try:
                 while process.poll() is None and time.monotonic()<deadline and not STOP and not (folder/'terminate').exists():
+                    benchmark_fans.renew(spec,folder.name,write_json)
                     try:
                         progress = read_json(folder/'public-progress.json').get('status')
                     except (OSError,ValueError):progress=None
@@ -417,6 +422,7 @@ class Queue:
                 (self.root/'previous-start.json').unlink(missing_ok=True)
                 try:self.benchmark(spec,folder,record,status)
                 finally:
+                    benchmark_fans.release(folder.name)
                     if self.active_gpu in ('r9700','both'):REAR.unlink(missing_ok=True)
             else:self.cooldown(spec,folder,record,status)
             record['status']='complete'

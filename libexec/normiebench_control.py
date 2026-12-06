@@ -253,6 +253,8 @@ def queue_suite(data, controller):
             "model":data["model"], "gpu":gpu, "request":request,
             "timeout_seconds":21600 if data["op"] == "normiebench-standard-run" else 7200,
             "label":data.get("suite", "NormieBench") + " · " + data["model"]}
+    if "fan_percent" in data:
+        spec["fan_percent"] = data["fan_percent"]
     if placement != "now" and data.get("not_before"):
         spec["not_before"] = data["not_before"]
     controller.worker.validate(spec)
