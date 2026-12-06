@@ -223,6 +223,7 @@ def sandbox(selected, fingerprint):
                "/usr/bin/python3", str(ROOT / "runner/normiebench.py"),
                "--engine", str(selected.engine), "--model", str(selected.model),
                "--threads", str(selected.threads), "--reports", str(REPORTS),
+               "--hal-report",
                "--approved-plan", fingerprint, "--split-mode", selected.split_mode]
     if selected.split:
         command.extend(("--split", selected.split))

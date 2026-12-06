@@ -12,10 +12,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from local_models import installed
+from result_document import ROW_DEFAULTS, choose_mode, crash, document, encode, print_result
 
 PROFILE = json.loads((Path(__file__).parent / "profiles" / "universal-v7.json").read_text(encoding="utf-8"))
 TUNING = {
@@ -29,13 +31,6 @@ DEVICE_MEMORY = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 SYCL_TUNING = {"GGML_SYCL_ENABLE_GRAPH", "GGML_SYCL_ENABLE_XMX"}
-REPORT_ROW_FIELDS = (
-    "build_commit", "build_number", "gpu_info", "backends", "model_type", "model_size",
-    "model_n_params", "n_batch", "n_ubatch", "n_threads", "n_gpu_layers", "type_k",
-    "type_v", "flash_attn", "split_mode", "main_gpu", "devices", "load_mode",
-    "tensor_split", "n_prompt", "n_gen", "avg_ns", "stddev_ns", "avg_ts",
-    "stddev_ts", "samples_ns", "samples_ts",
-)
 
 
 def digest(path):
@@ -301,6 +296,7 @@ def verify_devices(rows, devices):
 
 
 def run(settings, approved):
+    started = time.monotonic()
     if plan(settings) != approved:
         raise ValueError("Engine or model changed after approval")
     devices = approved["requested_devices"]
@@ -315,25 +311,30 @@ def run(settings, approved):
             raise ValueError("The engine did not discover all approved GPUs")
         inventory = {device: {"name":name, "memory_mib":int(memory)}
                      for device, name, memory in DEVICE_MEMORY.findall(listing) if device in devices}
+    setup = time.monotonic()
     execute(approved["warmup_command"], 1200, libraries, tuning)
-    stdout, evidence = measured(approved["measured_command"], libraries, devices, tuning)
-    rows = json.loads(stdout)
-    verify_devices(rows, devices)
-    result = scores(rows, bool(devices))
-    if not result["stable"]:
+    warmed = time.monotonic()
+    for attempt in (1, 2):
         stdout, evidence = measured(approved["measured_command"], libraries, devices, tuning)
         rows = json.loads(stdout)
         verify_devices(rows, devices)
         result = scores(rows, bool(devices))
-    workloads = [{key: row[key] for key in REPORT_ROW_FIELDS if key in row} for row in rows]
+        if result["stable"]:
+            break
+    finished = time.monotonic()
+    allowed_fields = ROW_DEFAULTS.keys() | {"samples_ns", "samples_ts"}
+    workloads = [{key: row[key] for key in allowed_fields if key in row} for row in rows]
     return {"workloads": workloads, "scores": result, "gpu_activity_by_pci": evidence,
-            "device_inventory": inventory}
+            "device_inventory": inventory,
+            "timings": {"setup_ms": int((setup-started)*1000), "download_ms": 0,
+                        "warmup_ms": int((warmed-setup)*1000), "benchmark_ms": int((finished-warmed)*1000),
+                        "benchmark_attempts": attempt, "total_ms": int((finished-started)*1000)}}
 
 
-def save(directory, report):
+def save(directory, report, filename=None):
     directory.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    file = directory / f"normiebench-{timestamp}-{uuid4().hex[:10]}.json"
+    file = directory / (filename or f"normiebench-{timestamp}-{uuid4().hex[:10]}.json")
     descriptor, temp_name = tempfile.mkstemp(dir=directory, prefix=".normiebench-")
     temporary = Path(temp_name)
     try:
@@ -369,7 +370,44 @@ def hardware_summary():
     return hardware
 
 
+def select_devices(settings):
+    if settings.device == "cpu" or settings.backend == "cpu":
+        if settings.gpu:
+            raise ValueError("CPU mode cannot use --gpu")
+        return
+    if settings.gpu or settings.hal_report:
+        return
+    result = execute([str(settings.engine.resolve()), "--list-devices"], 30,
+                     [str(path) for path in settings.library_dir])
+    devices = DEVICE.findall(result.stdout + "\n" + result.stderr)
+    choices = [name for name in dict.fromkeys(devices) if settings.backend == "auto"
+               or name.rstrip("0123456789").lower() == settings.backend]
+    if settings.gpu_index < len(choices):
+        settings.gpu = [choices[settings.gpu_index]]
+    elif settings.device == "gpu" or settings.backend != "auto" or settings.gpu_index:
+        raise ValueError("The requested GPU index was not found in this engine")
+
+
+def original_report(report, device_policy):
+    plan = report["plan"]
+    gpu = plan["requested_devices"]
+    backend = gpu[0].rstrip("0123456789").lower() if gpu else "cpu"
+    if backend == "hip":
+        backend = "rocm"
+    indices = [int(re.search(r"\d+$", name)[0]) for name in gpu]
+    return document(
+        PROFILE, report["workloads"], report["scores"], plan["model_files"], report["hardware"],
+        report["timings"], backend=backend, devices=indices, requested_device=device_policy,
+        created_at=int(datetime.fromisoformat(report["started_at"]).timestamp()),
+    )
+
+
 def main():
+    if sys.argv[1:2] == ["--reference"]:
+        from prepare_public import main as reference_main
+
+        del sys.argv[1]
+        return reference_main()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path)
     model = parser.add_mutually_exclusive_group()
@@ -378,12 +416,20 @@ def main():
     parser.add_argument("--list-models", action="store_true")
     parser.add_argument("--models-dir", type=Path, action="append", default=[])
     parser.add_argument("--gpu", action="append", default=[], help="Exact llama-bench device ID")
+    parser.add_argument("--device", choices=("auto", "cpu", "gpu"), default="auto")
+    parser.add_argument("--backend", choices=("auto", "cpu", "cuda", "rocm", "sycl", "vulkan", "metal"), default="auto")
+    parser.add_argument("--gpu-index", type=int, choices=range(65), default=0, metavar="INDEX")
+    parser.add_argument("--single-gpu", action="store_true")
     parser.add_argument("--split")
     parser.add_argument("--split-mode", choices=("layer", "row", "tensor"), default="layer")
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--library-dir", type=Path, action="append", default=[])
     parser.add_argument("--flag", action="append", default=[], help="Example --flag=-fa=on")
-    parser.add_argument("--reports", type=Path, default=Path("normiebench-reports"))
+    parser.add_argument("--reports", "--cache-dir", type=Path, default=Path("normiebench-reports"))
+    parser.add_argument("--mode", choices=("local", "submit"))
+    parser.add_argument("--no-submit", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--hal-report", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--approved-plan", help="SHA-256 of a previously reviewed plan")
     settings = parser.parse_args()
@@ -397,10 +443,14 @@ def main():
             parser.error("The selected model is unavailable. Check --list-models.")
     if settings.engine is None or settings.model is None:
         parser.error("Select --engine and provide --model or --installed-model")
+    if settings.single_gpu and len(settings.gpu) > 1:
+        parser.error("--single-gpu cannot be combined with multiple device IDs")
+    mode = choose_mode("local" if settings.no_submit or settings.preview or settings.hal_report else settings.mode)
     report = {"runner": "NormieBench Python", "started_at": datetime.now(timezone.utc).isoformat(),
               "publication": "local-only", "status": "failed", "hardware": hardware_summary()}
     stage = "plan"
     try:
+        select_devices(settings)
         approved = plan(settings)
         content = json.dumps(approved, indent=2, sort_keys=True)
         plan_id = hashlib.sha256(content.encode()).hexdigest()
@@ -416,16 +466,26 @@ def main():
         report["plan_sha256"] = plan_id
         stage = "benchmark"
         report.update(run(settings, approved))
+        report["original_result"] = original_report(report, settings.device)
         report["status"] = "completed"
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.TimeoutExpired) as error:
         report["failure"] = {"stage": stage, "type": type(error).__name__}
         report["local_error"] = str(error)
         if getattr(error, "local_stderr", None):
             report["local_engine_stderr"] = error.local_stderr
-    path = save(settings.reports, report)
+    output = report if settings.hal_report else (
+        report["original_result"] if report["status"] == "completed"
+        else crash(stage, report["hardware"], settings.backend)
+    )
+    filename = "last-result.json" if not settings.hal_report and report["status"] == "completed" else None
+    path = save(settings.reports, output, filename)
     print(f"Local report {path}")
     if report["status"] == "completed":
-        print("Score", report["scores"]["score"])
+        print_result(report["original_result"], path)
+        if settings.json:
+            print(encode(report["original_result"]).decode("utf-8"))
+        if mode == "submit":
+            print("This report is local-only. Use --reference with the required engine and model for public submission.")
         return 0
     print(report["local_error"], file=sys.stderr)
     return 1

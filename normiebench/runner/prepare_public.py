@@ -6,9 +6,9 @@ from pathlib import Path
 import re
 import time
 
-from normiebench import PROFILE, digest, execute, hardware_summary, measured_args, model_identity, scores
+from normiebench import PROFILE, digest, execute, hardware_summary, measured_args, model_identity, save, scores
 
-API_VERSION = "7.0.0-alpha.1"
+from result_document import choose_mode, document, encode, print_result, review
 
 
 def prepare(args):
@@ -23,7 +23,8 @@ def prepare(args):
     libraries = [str(engine.parent)]
     environment = {"GGML_VK_VISIBLE_DEVICES":str(args.gpu_index)}
     probe = execute([str(engine), "--list-devices"], 30, libraries, environment)
-    devices = re.findall(r"^\s*(Vulkan\d+):", probe.stdout + "\n" + probe.stderr, re.MULTILINE)
+    listing = probe.stdout + "\n" + probe.stderr
+    devices = re.findall(r"^\s*(Vulkan\d+):", listing, re.MULTILINE)
     if devices != ["Vulkan0"]:
         raise ValueError("The engine did not expose exactly one selected Vulkan device")
     common = [str(engine), "--offline", "-m", str(args.model.resolve()),
@@ -47,43 +48,18 @@ def prepare(args):
     local = hardware_summary()
     if not local.get("cpu"):
         raise ValueError("The public schema requires a CPU name")
-    hardware = {"cpu":local["cpu"], "os":local["os"], "arch":local["arch"],
-                "gpu":args.gpu_name, "power_source":"unknown"}
-    if local.get("memory_kib"):
-        hardware["ram_bytes"] = local["memory_kib"] * 1024
-    if local.get("physical_cores"):
-        hardware["physical_cores"] = local["physical_cores"]
-    if local.get("logical_cpus"):
-        hardware["logical_cpus"] = local["logical_cpus"]
-    return {
-        "schema_version":6, "benchmark_profile":PROFILE["profile_id"], "benchmark_version":API_VERSION,
-        "runner_implementation":"NormieBench Python source-build adapter", "requested_device":"gpu",
-        "backend":"vulkan", "track":"gpu", "gpu_index":args.gpu_index,
-        "machine_id":args.machine_id, "created_at_unix":int(time.time()), "comparable":True,
-        "execution":{"mode":"single-device", "device_count":1, "device_indices":[args.gpu_index],
-                     "split_mode":first["split_mode"], "tensor_split":first["tensor_split"],
-                     "flash_attention":bool(first["flash_attn"]), "gpu_layers":first["n_gpu_layers"],
-                     "threads":first["n_threads"]},
-        "hardware":hardware,
-        "software":{"runner_version":API_VERSION, "llama_cpp_tag":reference["release"],
-                    "build_commit":first["build_commit"], "build_number":first["build_number"],
-                    "model_revision":PROFILE["model"]["revision"], "model_sha256":model_files[0]["sha256"],
-                    "model_files":model_files},
-        "scores":result,
-        "workloads":[{key:value for key,value in row.items() if key in PUBLIC_ROW_FIELDS} for row in workloads],
-        "timings":{"setup_ms":int((setup-started)*1000), "download_ms":0,
-                   "warmup_ms":int((warmed-setup)*1000),
-                   "benchmark_ms":int((finished-warmed)*1000), "benchmark_attempts":attempt,
-                   "total_ms":int((finished-started)*1000)},
-    }
-
-
-PUBLIC_ROW_FIELDS = frozenset("""
-build_commit build_number backends model_type model_size model_n_params n_batch n_ubatch n_threads
-n_gpu_layers n_cpu_moe type_k type_v no_kv_offload flash_attn split_mode main_gpu devices load_mode
-tensor_split tensor_buft_overrides embeddings no_op_offload no_host n_prompt n_gen n_depth avg_ns
-avg_ts samples_ns samples_ts
-""".split())
+    local["gpu"] = args.gpu_name
+    memory = re.search(r"^\s*Vulkan0:.*\((\d+) MiB, \d+ MiB free\)", listing, re.MULTILINE)
+    if memory:
+        local["gpu_memory_bytes"] = int(memory[1]) * 1024**2
+    return document(
+        PROFILE, workloads, result, model_files, local,
+        {"setup_ms": int((setup-started)*1000), "download_ms": 0,
+         "warmup_ms": int((warmed-setup)*1000), "benchmark_ms": int((finished-warmed)*1000),
+         "benchmark_attempts": attempt, "total_ms": int((finished-started)*1000)},
+        backend="vulkan", devices=[args.gpu_index], machine_id=args.machine_id,
+        comparable=True, created_at=int(time.time()),
+    )
 
 
 def main():
@@ -96,18 +72,32 @@ def main():
     parser.add_argument("--threads", type=int, required=True)
     parser.add_argument("--flash", choices=("on","off"), default="off")
     parser.add_argument("--machine-id", required=True, help="Private pseudonym beginning with nb-")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--cache-dir", type=Path, default=Path("normiebench-reports"))
+    parser.add_argument("--mode", choices=("local", "submit"))
+    parser.add_argument("--no-submit", action="store_true")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"nb-[A-Za-z0-9_-]{8,40}", args.machine_id) or not 1 <= args.threads <= 2048:
         parser.error("Use a valid private machine pseudonym and thread count")
-    if args.output.exists():
+    mode = choose_mode("local" if args.no_submit else args.mode)
+    if args.output is not None and args.output.exists():
         parser.error("Choose a new output file")
     result = prepare(args)
-    descriptor = os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    with os.fdopen(descriptor,"w",encoding="ascii",newline="\n") as output:
-        json.dump(result, output, indent=2, ensure_ascii=True, allow_nan=False)
-    print(args.output)
+    body = encode(result)
+    if args.output is None:
+        path = save(args.cache_dir, result, "last-result.json")
+    else:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(body)
+        path = args.output
+    print_result(result, path)
+    if args.json:
+        print(body.decode("utf-8"))
+    return review(path) if mode == "submit" else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

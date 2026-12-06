@@ -18,3 +18,7 @@ Published the dashboard page and read-only route for standardized coding benchma
 - Added JSON import, per-model defaults, and date-grouped AI Benchmarks results with direct links to local reports.
 - Added offline public-reference preparation and explicit review before the optional submission.
 - Added opt-in, per-test cooling controls with 10–100% targets, a 70% initial selection, thermal safety, and automatic restoration.
+
+## 2026-12-06 — Original NormieBench reports
+
+- Python now saves the original NormieBench JSON shape and starts with a Local or Submit choice. Both choices save a report; public submission still requires explicit review.

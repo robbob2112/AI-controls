@@ -746,7 +746,12 @@ function render(name, report, preview) {
       measured(score.basket_cv_percent,"% variation")+" · "+measured(score.basket_range_percent,"% spread") : null],
     ["Publication", "Local report"],
   ]));
-  panel.append(button("Download local report JSON", () => download(name, JSON.stringify(report,null,2)+"\n")));
+  panel.append(button("Download local report JSON", () => download(
+    name, JSON.stringify(report.original_result ?? report,null,2)+"\n")));
+  if (report.original_result) {
+    panel.append(button("Download HAL diagnostics", () => download(
+      name.replace(/\.json$/, "-hal.json"),JSON.stringify(report,null,2)+"\n")));
+  }
   if (preview) {
     const review = node("details");
     const isPublic = preview.receiver === "https://normiebench.com/results";
