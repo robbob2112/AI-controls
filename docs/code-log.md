@@ -11,3 +11,9 @@ Added Google Search grounding with direct display and source labels, DuckDuckGo 
 ## 2026-12-04 — Standardized benchmark results
 
 Published the dashboard page and read-only route for standardized coding benchmark results. The dashboard links to the page, which reads results from the local benchmark runner.
+
+## 2026-12-05 — Local benchmark suites
+
+- Added local NormieBench and coding suites to Benchmark Control, with durable queueing, reviewed plans, installed models, and GPU discovery.
+- Added JSON import, per-model defaults, and date-grouped AI Benchmarks results with direct links to local reports.
+- Added offline public-reference preparation and explicit review before the optional submission.

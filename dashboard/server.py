@@ -153,6 +153,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        if url.path == "/llama/benchmark-results":
+            self.send_response(307)
+            self.send_header("Location", "https://192.0.2.10:8443/llama/benchmark-results")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if url.path == "/api/hardware-inventory":
             import hardware_inventory
 

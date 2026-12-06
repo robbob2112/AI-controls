@@ -1,0 +1,102 @@
+{
+  "profile_id": "nb-qwen25-7b-q4km-b10173-standard-v7",
+  "status": "release-candidate",
+  "supersedes": "nb-qwen25-7b-q4km-b10173-standard-v6",
+  "changes_from_v6": [
+    "benchmark engine processes run with inherited tuning variables removed",
+    "the selected execution plan is recorded and validated",
+    "tested whole-machine plans may use more than one accelerator",
+    "the dual FirePro D700 Mac Pro 6,1 plan uses both GPUs with tensor split and flash attention"
+  ],
+  "model": {
+    "repository": "Qwen/Qwen2.5-7B-Instruct-GGUF",
+    "revision": "bb5d59e06d9551d752d08b292a50eb208b07ab1f",
+    "total_bytes": 4683073632,
+    "tensor_bytes_reported_by_engine": 4677120000,
+    "parameters": 7615616512,
+    "files": [
+      {
+        "filename": "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+        "sha256": "dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db",
+        "bytes": 3993201344
+      },
+      {
+        "filename": "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf",
+        "sha256": "539cf93f78e887edea1c04e2d7d8cdaca9d01dae9c9025bcb8accbe29df3d72a",
+        "bytes": 689872288
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "engine": {
+    "name": "llama.cpp llama-bench",
+    "release": "b10173",
+    "commit": "e9fa0781f1c25fc4fe8c86be1edc6970661ad6f0",
+    "threads": "one per detected physical CPU core",
+    "batch": 512,
+    "micro_batch": 512,
+    "kv_cache": "f16",
+    "mmap": true,
+    "flash_attention": "qualified per machine during warmup unless fixed by an approved whole-machine plan",
+    "cpu_gpu_layers": 0,
+    "accelerated_gpu_layers": "highest passing value from 99,24,16,8,4,1"
+  },
+  "execution_policy": {
+    "default": "one selected accelerator",
+    "single_gpu_override": "--single-gpu",
+    "environment": "backend tuning and device-selection variables are removed before profile settings are applied",
+    "approved_whole_machine_plans": [
+      {
+        "system": "Apple MacPro6,1",
+        "accelerators": "2x AMD FirePro D700 (PCI 1002:6798)",
+        "os": "linux",
+        "backend": "vulkan",
+        "driver": "radv",
+        "devices": "Vulkan0/Vulkan1",
+        "split_mode": "tensor",
+        "tensor_split": "1.00/1.00",
+        "flash_attention": true,
+        "gpu_layers": 99
+      }
+    ]
+  },
+  "warmup": {
+    "cpu": {"prompt_tokens": 512, "generated_tokens": 32, "repetitions": 1, "plus_generation_row_tokens": 32},
+    "accelerated": {"prompt_tokens": 4096, "generated_tokens": 128, "repetitions": 1, "plus_generation_row_tokens": 32}
+  },
+  "repetitions": 3,
+  "unstable_retry_limit": 1,
+  "diagnostics": [
+    {"name": "prompt-processing", "prompt_tokens": 2048, "generated_tokens": 0},
+    {"name": "generation", "prompt_tokens": 0, "generated_tokens": 128}
+  ],
+  "workloads": [
+    {"name": "chat", "prompt_tokens": 512, "generated_tokens": 256},
+    {"name": "general", "prompt_tokens": 2048, "generated_tokens": 256},
+    {"name": "document", "prompt_tokens": 4096, "generated_tokens": 256}
+  ],
+  "score": {
+    "reference_prompt_tokens_per_second": 100,
+    "reference_generation_tokens_per_second": 10,
+    "reference_basket_seconds": 143.36,
+    "scenario_formula": "1000 * reference_seconds / median_measured_seconds",
+    "aggregation": "1000 * sum(reference scenario seconds) / sum(median measured scenario seconds)",
+    "variation_method": "1.4826 * MAD / median of per-repetition scored-basket completion times",
+    "spread_method": "(max - min) / median of per-repetition scored-basket completion times",
+    "diagnostic_variation": "maximum robust variation across all five individual rows",
+    "publishable_max_basket_cv_percent": {"cpu": 7.5, "accelerated": 5},
+    "publishable_max_basket_range_percent": {"cpu": 22.5, "accelerated": 15}
+  },
+  "plausibility": {
+    "max_prompt_tokens_per_second": 25000,
+    "max_generation_tokens_per_second": 450,
+    "max_score": 75000,
+    "review_score_threshold": 60000
+  },
+  "power_qualification": {
+    "observed_at": ["start", "end"],
+    "battery": "local-only",
+    "ac": "eligible",
+    "unknown": "eligible"
+  }
+}

@@ -8,3 +8,8 @@ Set up AI Controls on my Linux host using the code in this checkout. If the chec
 4. Run the first-time monitoring setup command from the README. Check the saved inventory against the host, then start with the dashboard and read-only telemetry on loopback. Then validate the authenticated gateway, AI Chat, and Model Control against the existing Ollama inventory. Keep unattended public access disabled. Ask before privileged changes or exposing the service to other devices.
 5. Keep fan writes disabled until I approve them and you verify sensor and fan mappings. Enable each benchmark profile only after checking its fixtures, sandbox, backend, device mapping, and cooling telemetry. Use a short test on a supported GPU when I approve running one. Preserve existing models and benchmark history.
 6. Report the URLs, local config paths, enabled features, verification results, and remaining blockers. Include how to stop or roll back any services you added. If you lack shell access, give me the exact commands for the current step and wait for their results.
+
+For optional local benchmark suites, follow the Local benchmark suites
+section of README.md. Keep datasets, engine binaries, machine identifiers,
+and generated reports outside the source checkout. Verify the offline suite
+preview and queue execution before enabling the public submission control.

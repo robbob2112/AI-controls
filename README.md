@@ -29,6 +29,22 @@ The hardware IDs, ports, service names and paths reflect the original deployment
 5. Open the status dashboard to check hardware readings. In **Model Control**, search a source, choose a variant, review its specs, and select **Download and register**. Open **AI Chat** and choose an installed model.
 6. In **Benchmark Control**, pick the model, GPU, backend, workload, and duration. Start with a short supported test. Check the results page for run status, measurements, and failure details. Enable cooling control and additional benchmark profiles after validating their hardware assumptions and dependencies.
 
+### Local benchmark suites
+
+Install the included `normiebench/` source at `/opt/normiebench/`, or update
+the corresponding path in `libexec/normiebench_control.py`. Stage reviewed
+local llama.cpp builds and GGUF model files before enabling runs. Install
+Bubblewrap and configure the unprivileged `benchmark` service account with
+access to the selected render devices and the dedicated report directory.
+As with the existing profiles, adapt the example PCI addresses, loader
+paths, and service account names to your installation.
+
+The coding suites need separate official datasets and local grader
+environments. See `normiebench/runner/evalplus_local.py` for the versioned
+dataset paths and prerequisites. A local suite can be previewed and added to
+the shared queue. Reports stay local unless the operator explicitly approves
+the exact payload from a separately qualified public reference run.
+
 ## First-time monitoring setup
 
 On the target Linux host, run `python3 dashboard/hardware_inventory.py --setup` once with permission to write `/var/lib/hal-monitor/discovered-hardware.json`. Install `pciutils` to resolve GPU model names. The scanner falls back to PCI IDs. Setup reads hardware data and saves the inventory locally.

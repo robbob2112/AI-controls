@@ -6,7 +6,7 @@
       content="width=device-width,initial-scale=1" /><title>{{AI_NAME}} · AI benchmarks</title
     ><link rel="stylesheet" href="/style.css" /><link
       rel="stylesheet"
-      href="/benchmarks.css" /><script src="/benchmarks.js?v=overlap-20261124" defer></script
+      href="/benchmarks.css" /><script src="/benchmarks.js?v=local-reports" defer></script
   ></head>
   <body
     ><main
@@ -258,23 +258,20 @@
           ><h2>One-hour model pairs</h2><p>Loading campaign…</p></section
         ></details
       >
-      <section
-        ><h2>All trials</h2
-        ><div class="tableScroll"
-          ><table class="fanTable"
-            ><thead
-              ><tr
-                ><th>Model</th><th>GPU</th><th>Engine / settings</th><th>Streams</th
-                ><th>Tokens/sec</th><th>Result</th></tr
-              ></thead
-            ><tbody id="trialRows"></tbody></table></div
-      ></section>
+      <section><h2>All trials</h2><div id="trialRows"></div></section>
       <p class="note"
         >Context: 8,192 tokens per request in the controlled generation runs. Q4 models, temperature
         0. Warmup and model loading excluded from generation rates. Different models can differ in
         tokenization and answer quality. Failed configurations are retained rather than plotted as
         zero.</p
-      ></main
+      >
+<section id="normiebench-reports" aria-labelledby="normiebench-reports-title">
+<h2 id="normiebench-reports-title">NormieBench reports</h2>
+<p><a href="https://192.0.2.10:8443/llama/benchmark-control#normiebench">Choose a model, preview a workload, or start an approved local run</a>.</p>
+<p id="normiebench-report-note"><a href="https://192.0.2.10:8443/llama/benchmark-results#normiebench-reports">Sign in to view and download saved reports</a>.</p>
+<div id="normiebench-report-files"></div>
+</section>
+    </main
     ></body
   ></html
 >
