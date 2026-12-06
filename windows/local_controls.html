@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Controls</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/controls.css">
+  <script src="/local-controls.js" defer></script>
+</head>
+<body data-page="{{PAGE}}">
+<main class="local-view">
+  <nav class="control-nav" aria-label="AI Controls">
+    <a href="/status">Server status</a><a href="/llama/model-control">Model Control</a>
+    <a href="/llama/">AI Chat</a><a href="/llama/benchmark-control">Benchmark Control</a>
+    <a href="/llama/benchmark-results">Benchmark results</a>
+  </nav>
+  <section id="status" hidden>
+    <header class="dashboard-heading">
+      <div><p class="eyebrow">DEVELOPMENT SERVER · <span id="device-host"></span></p><h1 class="host-title">Status</h1>
+        <p>Your applications, consoles, and hardware history.</p></div>
+      <span id="health" role="status">Loading sensors…</span>
+    </header>
+    <nav class="status-shortcuts" aria-label="Applications and consoles">
+      <a href="/llama/"><strong>AI Chat</strong><span>Models and conversations ↗</span></a>
+      <a href="/llama/benchmark-results"><strong>AI benchmarks</strong><span>Benchmark history and saved reports ↗</span></a>
+      <a href="/llama/benchmark-control"><strong>Benchmark Control</strong><span>Create and manage tests</span></a>
+      <a href="/llama/model-control"><strong>Model Control</strong><span>Installed models and load settings</span></a>
+    </nav>
+    <section><h2>Local AI progress</h2><p id="local-ai-status" role="status"></p></section>
+    <section aria-label="Hardware history">
+      <div class="toolbar"><div><h2>Hardware history</h2><p>Live readings since opening this page</p></div>
+        <div class="controls"><button id="refresh-status" type="button">Refresh</button></div></div>
+      <article><h3>GPU temperatures · °C</h3><canvas id="gpu-history" role="img" aria-label="GPU temperature over time"></canvas>
+        <p id="temperature-note"></p></article>
+    </section>
+    <section><h2>Hardware inventory</h2><dl id="hardware"></dl></section>
+  </section>
+  <section id="results" hidden>
+    <header class="dashboard-heading"><div><p class="eyebrow">LIVE MODEL TESTING</p><h1>AI benchmarks</h1>
+      <p>Test history and software versions</p></div></header>
+    <section id="normiebench-reports"><h2>NormieBench reports</h2>
+      <p><a href="/llama/benchmark-control#normiebench">Choose a model or start a local run</a></p>
+      <div class="table"><table><thead><tr><th>Report</th><th>Backend</th><th>Score</th><th>Time</th><th>Build</th></tr></thead>
+        <tbody id="reports"></tbody></table></div><pre id="report-detail" hidden></pre>
+    </section>
+  </section>
+  <section id="models" hidden>
+    <h1>Model Control</h1>
+    <section class="control-panel"><h2>Installed models</h2><ul id="installed-models"></ul>
+      <label for="model">Model to configure</label><select id="model"></select><p id="resident" class="muted"></p>
+    </section>
+    <section class="control-panel"><h2>Model load settings</h2>
+      <form id="preset"><div class="grid">
+        <label>Context tokens<input required id="context" type="number" min="512" max="65536" step="1"></label>
+        <label>Keep alive (minutes)<input required id="keep_alive" type="number" min="0" max="120" step="1"></label>
+        <label>Generation limit<input required id="max_tokens" type="number" min="1" max="8192" step="1"></label>
+      </div><div class="actions"><button class="primary" type="submit">Save load settings</button>
+        <button id="load" type="button">Load model</button><button id="unload" type="button">Unload model</button></div></form>
+    </section>
+  </section>
+  <section id="chat" hidden class="chat-page">
+    <header><h1 id="chat-title">AI Chat</h1><span id="chat-sync" role="status">Connecting to local Ollama…</span></header>
+    <div class="chat-layout"><aside>
+      <button id="new-conversation" type="button">+ New conversation</button>
+      <nav class="conversation-list" id="conversations" aria-label="Conversations"></nav>
+      <p class="muted">Conversations stay in this browser.</p>
+      <p><a href="/status">Server status</a> · <a href="/llama/model-control">Model Control</a> ·
+        <a href="/llama/benchmark-control">Benchmark Control</a></p>
+    </aside><div class="chat-content">
+      <div class="chat-context"><label for="chat-model">Model</label> <select id="chat-model"></select></div>
+      <div id="history" aria-live="polite"></div>
+      <p id="chat-notice" role="status"></p>
+      <form id="send"><textarea id="message" aria-label="Message" placeholder="Message…" required maxlength="4000"></textarea><button>Send</button></form>
+    </div></div>
+  </section>
+  <p id="notice" role="status"></p>
+</main>
+</body>
+</html>

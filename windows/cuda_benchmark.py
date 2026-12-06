@@ -14,7 +14,7 @@ import time
 
 RUNNER = Path(__file__).resolve().parent.parent / "normiebench" / "runner"
 sys.path.insert(0, str(RUNNER))
-from normiebench import PROFILE, DEVICE, engine_env, plan, samples_for, save, scores, shapes
+from normiebench import PROFILE, DEVICE, DEVICE_MEMORY, engine_env, plan, samples_for, save, scores, shapes
 from result_document import document
 
 
@@ -31,29 +31,38 @@ def gpu_status(index):
             "gpu_memory_bytes": int(memory) * 1024**2}
 
 
-def visible_cuda(engine):
+def devices(engine):
     result = subprocess.run([str(engine), "--offline", "--list-devices"],
                             env=engine_env([str(engine.parent)]), capture_output=True,
                             text=True, check=True, timeout=120, creationflags=NO_WINDOW)
-    return sorted({device for device in DEVICE.findall(result.stdout + result.stderr)
-                   if device.upper().startswith("CUDA")})
+    listing = result.stdout + result.stderr
+    known = {device: {"gpu": name, "gpu_memory_bytes": int(memory) * 1024**2}
+             for device, name, memory in DEVICE_MEMORY.findall(listing)}
+    return {name: known.get(name, {"gpu": name}) for name in sorted(set(DEVICE.findall(listing)))}
+
+
+def visible_cuda(engine):
+    return [name for name in devices(engine) if name.upper().startswith("CUDA")]
 
 
 class ThermalMonitor:
-    def __init__(self, index, ceiling, resume, stop=None):
+    def __init__(self, index, ceiling, resume, stop=None, sensor=None):
         if not 45 <= resume < ceiling <= 95:
             raise ValueError("Set a GPU resume threshold below the stop temperature")
         self.index = index
         self.ceiling = ceiling
         self.resume = resume
         self.stop = stop
+        self.sensor = sensor or (lambda: gpu_status(self.index)["temperature"])
         self.peak = 0
         self.cooldowns = 0
 
     def temperature(self):
         if self.stop is not None and self.stop.is_set():
             raise RuntimeError("CUDA benchmark stopped")
-        current = gpu_status(self.index)["temperature"]
+        current = self.sensor()
+        if not 0 < current < 150:
+            raise ValueError("GPU temperature sensor returned an invalid value")
         self.peak = max(self.peak, current)
         return current
 
@@ -104,16 +113,18 @@ def flags(candidate):
     return [f"-b={batch}", f"-ub={min(batch, 512)}", f"-ctk={cache}", f"-ctv={cache}", f"-fa={flash}"]
 
 
-def run(engine, model, device, index, threads, monitor, progress, *, optimize, saved_flags=()):
-    if device not in visible_cuda(engine):
-        raise ValueError("The selected engine does not expose the configured CUDA GPU")
-    initial = gpu_status(index)
+def run(engine, model, device, index, threads, monitor, progress, *, optimize, saved_flags=(), hardware=None):
+    listing = devices(engine)
+    if device not in listing:
+        raise ValueError("The selected engine does not expose the configured GPU")
+    backend = device.rstrip("0123456789").lower()
+    initial = hardware or (gpu_status(index) if backend == "cuda" else listing[device])
     args = Namespace(engine=engine, model=model, gpu=[device], library_dir=[], split=None,
                      split_mode="layer", threads=threads, flag=list(saved_flags))
     approved = plan(args)
     env = engine_env([str(engine.parent)])
     size = sum(part["bytes"] for part in approved["model_files"])
-    if size >= initial["gpu_memory_bytes"]:
+    if initial.get("gpu_memory_bytes") and size >= initial["gpu_memory_bytes"]:
         raise ValueError("The model is too large for full offload on the selected CUDA GPU")
     started = time.monotonic()
 
@@ -128,14 +139,14 @@ def run(engine, model, device, index, threads, monitor, progress, *, optimize, s
         samples_for(rows, shapes(), repetitions)
         for row in rows:
             settings = current["settings"]
-            if ("CUDA" not in row["backends"].upper() or row["n_gpu_layers"] < 1
+            if (backend.upper() not in row["backends"].upper() or row["n_gpu_layers"] < 1
                     or row["type_k"] != settings["-ctk"] or row["type_v"] != settings["-ctv"]
                     or row["n_batch"] != int(settings["-b"]) or row["n_ubatch"] != int(settings["-ub"])
                     or bool(row["flash_attn"]) != (settings["-fa"] == "on")):
-                raise ValueError("The CUDA engine did not apply the requested settings")
+                raise ValueError("The engine did not apply the requested GPU settings")
         return rows
 
-    progress("Warming up CUDA and checking GPU temperature")
+    progress(f"Warming up {backend.upper()} and checking GPU temperature")
     monitor.run(approved["warmup_command"] + ["--offline"], env, progress)
     screen = []
     attempts = []
@@ -163,12 +174,12 @@ def run(engine, model, device, index, threads, monitor, progress, *, optimize, s
         if result["stable"]:
             confirmed.append((result["score"], chosen, rows, result))
     if not confirmed:
-        raise RuntimeError("No CUDA configuration produced a stable benchmark result")
+        raise RuntimeError("No configuration produced a stable benchmark result")
     _, chosen, rows, result = max(confirmed, key=lambda item: item[0])
-    hardware = {**initial, "os": "Windows", "os_version": platform.release(), "kernel": platform.version(),
+    hardware = {**initial, "os": platform.system(), "os_version": platform.release(), "kernel": platform.version(),
                 "arch": "x86_64", "physical_cores": threads}
     report = document(PROFILE, rows, result, approved["model_files"], hardware,
-                      {"total_ms": int((time.monotonic() - started) * 1000)}, backend="cuda",
+                      {"total_ms": int((time.monotonic() - started) * 1000)}, backend=backend,
                       devices=[int(re.search(r"\d+$", device)[0])], created_at=int(time.time()))
     report["local_sweep"] = {"flags": chosen, "screen": screen, "trials": attempts,
                              "thermal": {"peak_c": monitor.peak, "stop_c": monitor.ceiling,

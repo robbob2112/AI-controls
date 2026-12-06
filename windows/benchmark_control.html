@@ -3,43 +3,57 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Controls · Benchmark Control</title>
-  <style>
-    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #10151c; color: #e7edf5; }
-    body { margin: 0; }
-    main { margin: 2rem auto; width: min(56rem, calc(100% - 2rem)); }
-    section { border: 1px solid #3a4b61; border-radius: .6rem; background: #18212c; padding: 1rem; margin: 1rem 0; }
-    label, select { display: block; }
-    select { box-sizing: border-box; width: 100%; margin: .4rem 0 1rem; }
-    select, button { font: inherit; padding: .5rem .7rem; border: 1px solid #59748f; border-radius: .3rem; background: #223246; color: inherit; }
-    button { margin: .2rem .4rem .2rem 0; }
-    button:disabled { opacity: .55; }
-    h1, h2 { margin-top: 0; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #c3dbf3; }
-  </style>
+  <title>Benchmark Control</title>
+  <link rel="stylesheet" href="/controls.css">
   <script src="/benchmark-control.js" defer></script>
 </head>
-<body>
-<main>
+<body data-page="benchmark">
+<main class="local-view">
+  <nav class="control-nav" aria-label="AI Controls">
+    <a href="/llama/model-control">Model Control</a><a href="/llama/">AI Chat</a>
+    <a href="/llama/benchmark-results">Benchmark results</a><a href="/status">Server status</a>
+  </nav>
   <h1 id="heading">Benchmark Control</h1>
-  <p id="gpu" role="status"></p>
-  <section aria-label="Local CUDA benchmark">
-    <label for="model">Installed model</label>
-    <select id="model" required><option value="">Choose a model</option></select>
-    <button id="run" type="button" disabled>Run NormieBench</button>
-    <button id="optimize" type="button" disabled>Optimize settings</button>
-    <details id="preview" hidden>
-      <summary>CUDA sweep settings</summary>
-      <p>Tests batches from 128 through 2048 with f16, q8_0, or q4_0 KV cache. The three fastest configurations are measured three times. GPU temperature is checked during each trial.</p>
-      <button id="confirm" type="button">Start CUDA sweep</button>
+  <p id="gpu-summary" class="muted" role="status"></p>
+  <p id="status" role="status"></p>
+  <section class="control-panel" id="normiebench">
+    <h2>Create a test</h2>
+    <div class="grid">
+      <label>Model<select id="model" required><option value="">Choose a model</option></select></label>
+      <label>GPU<select id="gpu" aria-label="GPU"></select></label>
+      <label>Backend<select id="backend" aria-label="Backend"></select></label>
+      <label>Test suite<select id="suite"><option>NormieBench</option></select></label>
+    </div>
+    <details open>
+      <summary>Advanced backend settings</summary>
+      <form id="manual">
+        <div class="grid">
+          <label>Batch <input id="batch" type="number" value="512" min="128" max="4096" required></label>
+          <label>Microbatch <input id="microbatch" type="number" value="512" min="32" max="2048" required></label>
+          <label>Threads <input id="threads" type="number" value="8" min="1" max="128" required></label>
+          <label>GPU layers <input id="offload" type="number" value="99" min="1" max="999" required></label>
+          <label>KV cache <select id="kv"><option>f16</option><option>q8_0</option><option>q4_0</option></select></label>
+          <label>Flash Attention <select id="flash"><option>off</option><option>on</option></select></label>
+        </div>
+        <div class="actions"><button id="run-manual" type="submit" disabled>Run with these settings</button>
+          <button id="save-manual" type="button" disabled>Save as model defaults</button>
+          <button id="reference" type="button" disabled>Use reference values</button></div>
+      </form>
     </details>
-    <p id="status" role="status"></p>
+    <p><button id="optimize" type="button" disabled>Optimize settings</button></p>
+    <details id="preview" hidden>
+      <summary>GPU sweep settings</summary>
+      <p>Tests batches from 128 through 2048 with f16, q8_0, or q4_0 KV cache. The three fastest configurations are measured three times, with GPU temperature monitored during each trial.</p>
+      <button id="confirm" type="button" disabled>Start GPU sweep</button>
+    </details>
+    <p><button class="primary" id="run" type="button" disabled>Run NormieBench</button></p>
   </section>
-  <section id="results" hidden>
-    <h2>Local report</h2>
-    <pre id="result"></pre>
+  <section class="control-panel"><h2>Running tests</h2><p id="run-state" class="muted"></p></section>
+  <section class="control-panel" id="results" hidden>
+    <h2>Local report</h2><pre id="result"></pre><a id="result-link" href="/results">Open JSON report</a>
     <button id="save" type="button" hidden>Save settings for this model</button>
   </section>
+  <section class="control-panel"><h2>Models</h2><details><summary>Installed models</summary><ul id="benchmark-models"></ul></details></section>
 </main>
 </body>
 </html>

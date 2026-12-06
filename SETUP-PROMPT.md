@@ -17,3 +17,5 @@ preview and queue execution before enabling the public submission control.
 ## Windows 11 Benchmark Control
 
 Set up the Windows 11 Benchmark Control page from this AI Controls checkout. Read the Windows instructions in README.md. Verify Python, NVIDIA driver visibility, `nvidia-smi` temperature readings, and the checksum of an official or reviewed local Windows CUDA llama.cpp engine. Use my installed model files, keep the server on loopback, and verify the model list and the GPU shown on the page. Save reports locally. Keep the documented temperature stop and resume thresholds unless my hardware or preferences call for different values. Report how to open and stop the page.
+
+Verify the Windows Status and Results pages. If I use Ollama, keep it on loopback and verify Model Manager can show installed and loaded models, save load settings, and unload a test model. Verify that AI Chat uses the local Ollama instance.

@@ -8,24 +8,61 @@ Source snapshot of AI Chat, Model Control, the status dashboard, hardware monito
 
 This is a source export from a Linux installation. It expects locally configured inference services, authentication and TLS, hardware interfaces, data directories, benchmark fixtures, and optional lab or workspace services. Example IP addresses in the source use the documentation-only 192.0.2.0/24 range. Set the addresses and service configuration for your deployment. Local credentials, account data, model checkpoints, private configuration and operational records are excluded.
 
-## Windows 11 Benchmark Control
+## Local AI Controls on Windows 11 and Linux
 
-The Windows entry point serves a local Benchmark Control page with installed model selection,
-CUDA benchmarking, GPU temperature monitoring, and per-model optimization presets.
-The dashboard, BMC cooling, and authenticated multi-host gateway remain Linux components.
+The portable entry point serves the same Status, Benchmark Control, Results, Model Manager, and AI Chat
+pages on both platforms. It supports CUDA and Vulkan engine binaries, GPU temperature monitoring,
+manual benchmark settings, and per-model optimization presets. Model Manager and AI Chat use a local Ollama instance.
+The portable pages follow the gateway's layout and surface the local machine's hardware and enabled features.
+The status chart shows readings collected while the page is open. Chat conversations are saved in the browser.
+Linux BMC cooling and the authenticated multi-host gateway are configured separately.
 
-1. Install Python 3.12 or later and a working NVIDIA driver. Check `nvidia-smi` from PowerShell.
-2. Obtain a reviewed Windows CUDA `llama-bench.exe` and its matching CUDA runtime. Verify the release
-   archive checksums, then unpack both archives together outside this repository.
-3. From this checkout, start the page with your existing model directory and the number of physical CPU cores.
+On Windows, install Python 3.12 or later with its `py` launcher, your GPU driver, and optionally Ollama.
+From the checkout, this command selects a backend, downloads and verifies the official engine,
+uses the detected physical CPU core count, and starts the local page:
 
 ```powershell
-py -3 windows/benchmark_control.py --engine 'C:\tools\llama.cpp\llama-bench.exe' --models-dir 'C:\models' --reports 'C:\benchmark-reports' --threads 8
+.\windows\Start-AIControls.ps1 -GetEngine -StartOllama -ModelsDirectory 'C:\models'
 ```
 
-4. Open [Benchmark Control](http://127.0.0.1:8765/), select an installed model, and choose **Run NormieBench** or **Optimize settings**. Use **Save settings for this model** after reviewing the winning configuration.
+Omit `-StartOllama` if you don't use Ollama, or pass `-Engine 'C:\tools\llama.cpp\llama-bench.exe'`
+instead of `-GetEngine` to use an existing reviewed engine. `-ModelsDirectory` is only needed for additional
+GGUF folders. Installed Ollama and LM Studio weights are discovered automatically.
 
-The app listens on loopback, uses local model files, and writes reports to the selected folder. It does not submit results. The GPU temperature defaults are 83 °C to stop a trial and 74 °C to resume. A run that crosses the cutoff is retried after cooling. Set `--stop-temp` and `--resume-temp` to use thresholds appropriate for your hardware. Stop the page with Ctrl+C in the terminal that started it.
+On Linux, install Python 3.12+, `lscpu`, a reviewed `llama-bench` build, and optionally Ollama. The launcher
+finds the engine in `PATH`. Set `AI_CONTROLS_LLAMA_BENCH` to an absolute engine path to override it.
+
+```bash
+bash windows/start-ai-controls.sh --models-dir /path/to/models --reports ./benchmark-reports
+```
+
+Open [Benchmark Control](http://127.0.0.1:8765/) and choose defaults, manual settings, or **Optimize settings**.
+**Status** shows hardware and temperature. **Results** lists saved reports with JSON downloads.
+With Ollama on `127.0.0.1:11434`, **Model Manager** loads and unloads installed models and saves their
+context, keep-alive, and generation settings. **AI Chat** uses the same local settings.
+
+For NVIDIA CUDA, the installed driver supplies `nvidia-smi`. For Vulkan on Windows, run the open-source
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and use the `Identifier`
+of the matching GPU core temperature sensor with `-Backend vulkan -LhmSensor '<identifier>'`. To list candidates:
+
+```powershell
+Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor |
+  Where-Object SensorType -eq 'Temperature' | Select-Object Name, Identifier, Value
+```
+
+On Linux Vulkan, pass `--backend vulkan --temperature-file /path/to/the/gpu/temp1_input` to read the correct
+GPU’s `hwmon` sensor. The temperature should be in degrees Celsius or millidegrees Celsius. The Vulkan
+benchmark needs a configured sensor so it can enforce the temperature cutoff.
+
+The app listens on loopback by default, uses local model files, and writes reports to the selected folder. It does not submit results. The GPU temperature defaults are 83 °C to stop a trial and 74 °C to resume. A run that crosses the cutoff is retried after cooling. Set `--stop-temp` and `--resume-temp` to use thresholds appropriate for your hardware. Stop the page with Ctrl+C in the terminal that started it.
+On Windows, pass `-StopTemp` and `-ResumeTemp` to the PowerShell launcher to set those thresholds.
+Point the benchmark model selector at GGUF files supported by your `llama-bench` build. Models that require a
+separate lookup table and model-specific server flags need a compatible inference server.
+
+To allow LAN access, pass the host's private IPv4 address and the local subnet using `-LanAddress` and
+`-LanSubnet` on Windows or `--lan-address` and `--lan-subnet` on Linux. Open the chosen TCP port in
+the host firewall for that subnet on the private interface. Clients use the host's numeric LAN address.
+Authorized LAN devices can control benchmarks and models over HTTP, so use this option on trusted networks.
 
 ## Linux dependencies
 
