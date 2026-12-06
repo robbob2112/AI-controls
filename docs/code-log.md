@@ -22,3 +22,8 @@ Published the dashboard page and read-only route for standardized coding benchma
 ## 2026-12-06 — Original NormieBench reports
 
 - Python now saves the original NormieBench JSON shape and starts with a Local or Submit choice. Both choices save a report; public submission still requires explicit review.
+
+## 2026-12-06 — Benchmark optimization and Windows setup
+
+- Added a model-only optimization sweep in Benchmark Control. The local queue compares Vulkan and SYCL on detected hardware and can save each backend’s fastest stable settings for that model.
+- Added a loopback Benchmark Control page for Windows 11 with local GGUF selection, CUDA sweeps, GPU temperature pause and retry, local JSON reports, and saved model presets.

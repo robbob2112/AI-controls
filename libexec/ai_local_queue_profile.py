@@ -12,7 +12,9 @@ def validate_job(spec, common):
         raise ValueError("Unknown local benchmark queue settings")
     request = spec.get("request")
     if (not isinstance(request, dict) or request.get("model") != spec.get("model")
-            or request.get("op") not in {"normiebench-run", "normiebench-standard-run"}
+            or request.get("op") not in {"normiebench-run", "normiebench-standard-run", "normiebench-optimize-run"}
+            or (request.get("op") == "normiebench-optimize-run"
+                and not re.fullmatch("[0-9a-f]{32}", str(request.get("sweep_id", ""))))
             or not re.fullmatch("[0-9a-f]{64}", str(request.get("fingerprint", "")))
             or spec.get("gpu") not in {"cpu", "b65", "b65-1", "both"}
             or spec.get("timeout_seconds") not in {7200, 21600}):
@@ -47,7 +49,9 @@ def main(effective):
     rows = []
     for name in result["reports"]:
         report = json.loads((REPORTS / name).read_text(encoding="utf-8"))
-        row = {"model":request["model"], "gpu":spec["gpu"], "backend":request["backend"],
+        devices = report.get("plan", {}).get("requested_devices", [])
+        backend = request.get("backend") or (devices[0].rstrip("0123456789").lower() if devices else "")
+        row = {"model":request["model"], "gpu":spec["gpu"], "backend":backend,
                "streams":1, "rate":report.get("scores", {}).get("generation_tokens_per_second"),
                "settings":spec["label"], "report_url":"/llama/benchmark-results#"+name}
         rows.append(row)

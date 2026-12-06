@@ -8,7 +8,26 @@ Source snapshot of AI Chat, Model Control, the status dashboard, hardware monito
 
 This is a source export from a Linux installation. It expects locally configured inference services, authentication and TLS, hardware interfaces, data directories, benchmark fixtures, and optional lab or workspace services. Example IP addresses in the source use the documentation-only 192.0.2.0/24 range. Set the addresses and service configuration for your deployment. Local credentials, account data, model checkpoints, private configuration and operational records are excluded.
 
-## Dependencies
+## Windows 11 Benchmark Control
+
+The Windows entry point serves a local Benchmark Control page with installed model selection,
+CUDA benchmarking, GPU temperature monitoring, and per-model optimization presets.
+The dashboard, BMC cooling, and authenticated multi-host gateway remain Linux components.
+
+1. Install Python 3.12 or later and a working NVIDIA driver. Check `nvidia-smi` from PowerShell.
+2. Obtain a reviewed Windows CUDA `llama-bench.exe` and its matching CUDA runtime. Verify the release
+   archive checksums, then unpack both archives together outside this repository.
+3. From this checkout, start the page with your existing model directory and the number of physical CPU cores.
+
+```powershell
+py -3 windows/benchmark_control.py --engine 'C:\tools\llama.cpp\llama-bench.exe' --models-dir 'C:\models' --reports 'C:\benchmark-reports' --threads 8
+```
+
+4. Open [Benchmark Control](http://127.0.0.1:8765/), select an installed model, and choose **Run NormieBench** or **Optimize settings**. Use **Save settings for this model** after reviewing the winning configuration.
+
+The app listens on loopback, uses local model files, and writes reports to the selected folder. It does not submit results. The GPU temperature defaults are 83 °C to stop a trial and 74 °C to resume. A run that crosses the cutoff is retried after cooling. Set `--stop-temp` and `--resume-temp` to use thresholds appropriate for your hardware. Stop the page with Ctrl+C in the terminal that started it.
+
+## Linux dependencies
 
 | Component | Required on the target Linux host |
 | --- | --- |
@@ -44,6 +63,8 @@ environments. See `normiebench/runner/evalplus_local.py` for the versioned
 dataset paths and prerequisites. A local suite can be previewed and added to
 the shared queue. Reports stay local unless the operator explicitly approves
 the exact payload from a separately qualified public reference run.
+
+To compare supported GPU settings for a model, select it and choose **Optimize settings**. Review the Vulkan and SYCL plan, queue it, and wait for the stable winners. **Save settings for this model** stores each backend’s winning settings for subsequent runs of that model.
 
 ## First-time monitoring setup
 

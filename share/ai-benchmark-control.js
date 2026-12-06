@@ -705,6 +705,98 @@ async function changeDefaults(operation) {
 
 by("normie-save-defaults").onclick = () => changeDefaults("save");
 by("normie-reset-defaults").onclick = () => changeDefaults("reset");
+
+const optimizationPanel = by("optimization-panel");
+const optimizationDetail = by("optimization-detail");
+const optimizationStatus = by("optimization-status");
+const optimizationQueue = by("optimization-queue");
+const optimizationSave = by("optimization-save");
+const optimizationStorage = "benchmark-control-optimization";
+let optimizationPreview;
+let activeSweep = sessionStorage.getItem(optimizationStorage);
+let pollingSweep = false;
+
+async function refreshOptimization() {
+  if (!activeSweep || pollingSweep) return;
+  pollingSweep = true;
+  try {
+    const {optimization: run} = await request({op:"normiebench-optimize-status", sweep_id:activeSweep});
+    optimizationPanel.hidden = false;
+    const stable = Object.entries(run.winners).map(([name, row]) =>
+      `${name.toUpperCase()}: ${row.score.toFixed(2)} · ${row.request.flags.join(" ")}` +
+      (row.request.split_mode ? ` · split mode ${row.request.split_mode}` : "") +
+      (row.request.split ? ` · split weights ${row.request.split}` : ""));
+    const failed = run.trials.filter(row => row.error).length;
+    optimizationStatus.textContent = `${run.model} · ${run.status} · ${run.trials.length} trials` +
+      (failed ? ` · ${failed} could not run` : "");
+    optimizationDetail.textContent = [...stable, run.error].filter(Boolean).join("\n");
+    optimizationSave.hidden = run.status !== "complete" || !stable.length;
+    optimizationSave.disabled = model.value !== run.model;
+  } catch (error) {
+    optimizationStatus.textContent = error.message;
+  } finally { pollingSweep = false; }
+}
+
+by("optimize-model").onclick = async () => {
+  optimizationPanel.hidden = false;
+  optimizationQueue.hidden = true;
+  optimizationSave.hidden = true;
+  optimizationDetail.textContent = "";
+  optimizationStatus.textContent = "Preparing the sweep for the selected model…";
+  optimizationPreview = null;
+  activeSweep = null;
+  try {
+    const selected = model.value;
+    const preview = await request({op:"normiebench-optimize-preview", model:selected});
+    if (selected !== model.value) throw Error("The model selection changed. Prepare the sweep again.");
+    optimizationPreview = preview;
+    const {plan, count} = preview;
+    optimizationStatus.textContent = `${plan.model} · ${plan.gpu_names.join(" and ")} · Vulkan and SYCL`;
+    optimizationDetail.textContent = [
+      `${count} initial configurations, followed by tuning around the fastest stable result on each backend.`,
+      ...Object.entries(plan.matrix).map(([name, values]) => `${name}: ${values.map(value =>
+        Array.isArray(value) ? value.join("/") : value).join(", ")}`),
+      `Follow-up factors: ${plan.followup.join(", ")}. Each trial uses the local NormieBench workload.`,
+    ].join("\n");
+    optimizationQueue.hidden = false;
+  } catch (error) { optimizationStatus.textContent = error.message; }
+};
+
+optimizationQueue.onclick = async () => {
+  if (!optimizationPreview || optimizationPreview.plan.model !== model.value) {
+    optimizationStatus.textContent = "Review the sweep for the selected model first.";
+    return;
+  }
+  optimizationQueue.disabled = true;
+  try {
+    const {fingerprint, sweep_id} = optimizationPreview;
+    await request({op:"normiebench-optimize-run", model:model.value, fingerprint, sweep_id});
+    activeSweep = sweep_id;
+    sessionStorage.setItem(optimizationStorage, activeSweep);
+    optimizationPreview = null;
+    optimizationQueue.hidden = true;
+    await refreshOptimization();
+    refresh();
+  } catch (error) { optimizationStatus.textContent = error.message; }
+  finally { optimizationQueue.disabled = false; }
+};
+
+optimizationSave.onclick = async () => {
+  optimizationSave.disabled = true;
+  try {
+    const response = await request({op:"normiebench-optimize-save", model:model.value, sweep_id:activeSweep});
+    catalog.model_defaults = response.model_defaults;
+    showDefaultsTable();
+    clearTuningOverrides();
+    sharedChoices();
+    by("normie-model-default-note").textContent = "Saved the fastest stable settings for the selected model.";
+  } catch (error) { optimizationStatus.textContent = error.message; }
+  finally { optimizationSave.disabled = false; }
+};
+
+refreshOptimization();
+setInterval(refreshOptimization, 7000);
+
 form.onsubmit = async event => {
   if (suite.value!=="normiebench" && !standard.has(suite.value)) {
     applyLegacyDefaults();

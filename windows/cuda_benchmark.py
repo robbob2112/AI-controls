@@ -1,0 +1,176 @@
+"""Run local NormieBench CUDA trials with GPU temperature monitoring."""
+
+from argparse import Namespace
+import csv
+import json
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+
+RUNNER = Path(__file__).resolve().parent.parent / "normiebench" / "runner"
+sys.path.insert(0, str(RUNNER))
+from normiebench import PROFILE, DEVICE, engine_env, plan, samples_for, save, scores, shapes
+from result_document import document
+
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def gpu_status(index):
+    data = subprocess.check_output([
+        "nvidia-smi", "--id", str(index),
+        "--query-gpu=name,temperature.gpu,memory.total", "--format=csv,noheader,nounits",
+    ], text=True, timeout=10, creationflags=NO_WINDOW)
+    name, temperature, memory = next(csv.reader(data.splitlines()))
+    return {"gpu": name.strip(), "temperature": int(temperature),
+            "gpu_memory_bytes": int(memory) * 1024**2}
+
+
+def visible_cuda(engine):
+    result = subprocess.run([str(engine), "--offline", "--list-devices"],
+                            env=engine_env([str(engine.parent)]), capture_output=True,
+                            text=True, check=True, timeout=120, creationflags=NO_WINDOW)
+    return sorted({device for device in DEVICE.findall(result.stdout + result.stderr)
+                   if device.upper().startswith("CUDA")})
+
+
+class ThermalMonitor:
+    def __init__(self, index, ceiling, resume, stop=None):
+        if not 45 <= resume < ceiling <= 95:
+            raise ValueError("Set a GPU resume threshold below the stop temperature")
+        self.index = index
+        self.ceiling = ceiling
+        self.resume = resume
+        self.stop = stop
+        self.peak = 0
+        self.cooldowns = 0
+
+    def temperature(self):
+        if self.stop is not None and self.stop.is_set():
+            raise RuntimeError("CUDA benchmark stopped")
+        current = gpu_status(self.index)["temperature"]
+        self.peak = max(self.peak, current)
+        return current
+
+    def cool(self, update):
+        self.cooldowns += 1
+        deadline = time.monotonic() + 600
+        while self.temperature() > self.resume:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The GPU did not cool to the resume threshold within ten minutes")
+            update(f"Cooling GPU to {self.resume} °C")
+            time.sleep(5)
+
+    def run(self, command, env, update):
+        for attempt in range(3):
+            if self.temperature() >= self.ceiling:
+                self.cool(update)
+            with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
+                process = subprocess.Popen(command, env=env, stdout=output, stderr=error,
+                                           stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+                hot = False
+                deadline = time.monotonic() + 600
+                try:
+                    while process.poll() is None:
+                        if self.temperature() >= self.ceiling:
+                            hot = True
+                            break
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("CUDA benchmark trial exceeded ten minutes")
+                        time.sleep(2)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait()
+                if not hot:
+                    if process.returncode:
+                        error.seek(0)
+                        hint = error.read().decode("utf-8", errors="replace")[-1200:]
+                        raise RuntimeError(f"CUDA benchmark exited with status {process.returncode}: {hint}")
+                    output.seek(0)
+                    return json.load(output)
+            if attempt < 2:
+                self.cool(update)
+        raise RuntimeError("This configuration reached the GPU temperature cutoff three times")
+
+
+def flags(candidate):
+    batch, cache, flash = candidate
+    return [f"-b={batch}", f"-ub={min(batch, 512)}", f"-ctk={cache}", f"-ctv={cache}", f"-fa={flash}"]
+
+
+def run(engine, model, device, index, threads, monitor, progress, *, optimize, saved_flags=()):
+    if device not in visible_cuda(engine):
+        raise ValueError("The selected engine does not expose the configured CUDA GPU")
+    initial = gpu_status(index)
+    args = Namespace(engine=engine, model=model, gpu=[device], library_dir=[], split=None,
+                     split_mode="layer", threads=threads, flag=list(saved_flags))
+    approved = plan(args)
+    env = engine_env([str(engine.parent)])
+    size = sum(part["bytes"] for part in approved["model_files"])
+    if size >= initial["gpu_memory_bytes"]:
+        raise ValueError("The model is too large for full offload on the selected CUDA GPU")
+    started = time.monotonic()
+
+    def measure(chosen, repetitions):
+        args.flag = chosen
+        current = plan(args)
+        if (current["engine_sha256"], current["model_files"]) != (
+                approved["engine_sha256"], approved["model_files"]):
+            raise ValueError("The engine or model changed after the run started")
+        command = current["measured_command"][:-1] + [str(repetitions), "--offline"]
+        rows = monitor.run(command, env, progress)
+        samples_for(rows, shapes(), repetitions)
+        for row in rows:
+            settings = current["settings"]
+            if ("CUDA" not in row["backends"].upper() or row["n_gpu_layers"] < 1
+                    or row["type_k"] != settings["-ctk"] or row["type_v"] != settings["-ctv"]
+                    or row["n_batch"] != int(settings["-b"]) or row["n_ubatch"] != int(settings["-ub"])
+                    or bool(row["flash_attn"]) != (settings["-fa"] == "on")):
+                raise ValueError("The CUDA engine did not apply the requested settings")
+        return rows
+
+    progress("Warming up CUDA and checking GPU temperature")
+    monitor.run(approved["warmup_command"] + ["--offline"], env, progress)
+    screen = []
+    attempts = []
+    if optimize:
+        candidates = [(batch, cache, flash) for batch in (128, 256, 512, 1024, 2048)
+                      for cache, flash in (("f16", "off"), ("f16", "on"),
+                                           ("q8_0", "on"), ("q4_0", "on"))]
+        for number, candidate in enumerate(candidates, 1):
+            progress(f"Screening configuration {number} of {len(candidates)}")
+            try:
+                rows = measure(flags(candidate), 1)
+                seconds = sum(row["samples_ns"][0] for row in rows if row["n_prompt"] and row["n_gen"]) / 1e9
+                screen.append((seconds, candidate))
+            except (RuntimeError, ValueError, TimeoutError) as exc:
+                attempts.append({"flags": flags(candidate), "error": str(exc)})
+        finalists = [flags(candidate) for _, candidate in sorted(screen)[:3]]
+    else:
+        finalists = [list(saved_flags)]
+    confirmed = []
+    for number, chosen in enumerate(finalists, 1):
+        progress(f"Verifying configuration {number} of {len(finalists)} with three repetitions")
+        rows = measure(chosen, PROFILE["repetitions"])
+        result = scores(rows, accelerated=True)
+        attempts.append({"flags": chosen, "scores": result})
+        if result["stable"]:
+            confirmed.append((result["score"], chosen, rows, result))
+    if not confirmed:
+        raise RuntimeError("No CUDA configuration produced a stable benchmark result")
+    _, chosen, rows, result = max(confirmed, key=lambda item: item[0])
+    hardware = {**initial, "os": "Windows", "os_version": platform.release(), "kernel": platform.version(),
+                "arch": "x86_64", "physical_cores": threads}
+    report = document(PROFILE, rows, result, approved["model_files"], hardware,
+                      {"total_ms": int((time.monotonic() - started) * 1000)}, backend="cuda",
+                      devices=[int(re.search(r"\d+$", device)[0])], created_at=int(time.time()))
+    report["local_sweep"] = {"flags": chosen, "screen": screen, "trials": attempts,
+                             "thermal": {"peak_c": monitor.peak, "stop_c": monitor.ceiling,
+                                         "resume_c": monitor.resume, "cooldowns": monitor.cooldowns}}
+    return report

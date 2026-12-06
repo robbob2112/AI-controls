@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Controls · Benchmark Control</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #10151c; color: #e7edf5; }
+    body { margin: 0; }
+    main { margin: 2rem auto; width: min(56rem, calc(100% - 2rem)); }
+    section { border: 1px solid #3a4b61; border-radius: .6rem; background: #18212c; padding: 1rem; margin: 1rem 0; }
+    label, select { display: block; }
+    select { box-sizing: border-box; width: 100%; margin: .4rem 0 1rem; }
+    select, button { font: inherit; padding: .5rem .7rem; border: 1px solid #59748f; border-radius: .3rem; background: #223246; color: inherit; }
+    button { margin: .2rem .4rem .2rem 0; }
+    button:disabled { opacity: .55; }
+    h1, h2 { margin-top: 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #c3dbf3; }
+  </style>
+  <script src="/benchmark-control.js" defer></script>
+</head>
+<body>
+<main>
+  <h1 id="heading">Benchmark Control</h1>
+  <p id="gpu" role="status"></p>
+  <section aria-label="Local CUDA benchmark">
+    <label for="model">Installed model</label>
+    <select id="model" required><option value="">Choose a model</option></select>
+    <button id="run" type="button" disabled>Run NormieBench</button>
+    <button id="optimize" type="button" disabled>Optimize settings</button>
+    <details id="preview" hidden>
+      <summary>CUDA sweep settings</summary>
+      <p>Tests batches from 128 through 2048 with f16, q8_0, or q4_0 KV cache. The three fastest configurations are measured three times. GPU temperature is checked during each trial.</p>
+      <button id="confirm" type="button">Start CUDA sweep</button>
+    </details>
+    <p id="status" role="status"></p>
+  </section>
+  <section id="results" hidden>
+    <h2>Local report</h2>
+    <pre id="result"></pre>
+    <button id="save" type="button" hidden>Save settings for this model</button>
+  </section>
+</main>
+</body>
+</html>

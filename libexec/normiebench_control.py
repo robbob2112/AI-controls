@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import dataclass
 import hashlib
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,16 @@ def defaults_key(data):
                       ensure_ascii=False, separators=(",", ":"))
 
 
+def write_model_defaults(entries):
+    descriptor, name = tempfile.mkstemp(dir=MODEL_DEFAULTS.parent, prefix=".benchmark-defaults-")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(entries, output, ensure_ascii=False, allow_nan=False, indent=2)
+        os.replace(name, MODEL_DEFAULTS)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def store_defaults(data, available_models, current_gpus, controller):
     import_path(ROOT / "runner")
     import evalplus_local
@@ -101,23 +112,195 @@ def store_defaults(data, available_models, current_gpus, controller):
                 selected.flag = flags
                 normiebench.tuning_values(selected, bool(selected.gpu))
                 entries[key] = {"flags":flags}
+                entries[key].update({key: before[key] for key in ("gpus", "split", "split_mode")
+                                     if key in before})
             else:
                 selected = settings(data, available_models, current_gpus)
                 base = dict(CODING_DEFAULTS, threads=selected.threads)
                 tuning = coding_tuning(data.get("tuning", {}), base | before.get("tuning", {}))
                 entries[key] = {"tuning": {key: value for key, value in tuning.items() if base[key] != value}}
-        descriptor, name = tempfile.mkstemp(dir=ROOT, prefix=".benchmark-defaults-")
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-                json.dump(entries, output, ensure_ascii=False, allow_nan=False, indent=2)
-            os.replace(name, MODEL_DEFAULTS)
-        finally:
-            Path(name).unlink(missing_ok=True)
+        write_model_defaults(entries)
     return {"model_defaults":entries}
 
 
 def merge_flags(base, explicit):
     return list({value.partition("=")[0]:value for value in base + explicit}.values())
+
+
+def plan_fingerprint(plan):
+    return hashlib.sha256(json.dumps(plan, indent=2, sort_keys=True).encode()).hexdigest()
+
+
+def optimization_plan(model, available_models, current_gpus):
+    if model not in available_models:
+        raise ValueError("Choose an installed model")
+    import_path(ROOT / "runner")
+    from normiebench import digest, model_identity
+
+    def card_bytes(gpu):
+        return gpu.get("vram_bytes") or 0
+    cards = [gpu for gpu in current_gpus if gpu["id"] in ARC
+             and {"vulkan", "sycl"} <= gpu["engine_ids"].keys()]
+    cards.sort(key=lambda gpu: (-card_bytes(gpu), gpu["id"]))
+    if not cards:
+        raise ValueError("No GPU supports both Vulkan and SYCL in the installed engines")
+    model_path = available_models[model]
+    weights = model_identity(model_path)
+    required = sum(shard["bytes"] for shard in weights) + 2 * 1024**3
+    selected = cards[:1] if required <= card_bytes(cards[0]) else cards[:2]
+    if required > sum(map(card_bytes, selected)):
+        raise ValueError("The model exceeds the available GPU memory for a Vulkan and SYCL sweep")
+    backends = {"vulkan": digest(VULKAN_ENGINE), "sycl": digest(ENGINE)}
+    return {"model": model, "gpus": [gpu["id"] for gpu in selected],
+            "gpu_names": [gpu["display_name"] for gpu in selected],
+            "weights": weights, "engines": backends, "threads": physical_cores(),
+            "matrix": {"batch / microbatch": [[128, 128], [256, 256], [512, 256],
+                                                [512, 512], [1024, 512], [2048, 512]],
+                       "KV cache": ["f16", "q8_0", "q4_0"], "Flash Attention": ["off", "on"]},
+            "followup": ["CPU threads", "GPU offload", "model load mode", "SYCL graphs and XMX"]
+                        + (["split mode", "split weights"] if len(selected) == 2 else [])}
+
+
+def sweep_record(identifier):
+    if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{32}", identifier):
+        raise ValueError("Choose a saved optimization sweep")
+    return REPORTS / f"optimization-{identifier}.json"
+
+
+def sweep_variants(plan):
+    matrix = plan["matrix"]
+    for (batch, microbatch), cache, flash in product(*matrix.values()):
+        if flash == "off" and cache != "f16":
+            continue
+        yield {"flags": [f"-b={batch}", f"-ub={microbatch}", f"-ctk={cache}",
+                         f"-ctv={cache}", f"-fa={flash}"]}
+
+
+def followup_variants(winner, threads, backend, split):
+    flags = winner["flags"]
+    changes = [f"-t={max(1, threads // 2)}", "-ngl=24", "-lm=none", "-lm=dio"]
+    if backend == "sycl":
+        changes += [f"GGML_SYCL_ENABLE_{name}={value}"
+                    for name, value in product(("GRAPH", "XMX"), (0, 1))]
+    for flag in changes:
+        yield {"flags": merge_flags(flags, [flag])}
+    if split:
+        for mode in ("row", "tensor"):
+            yield {"flags": flags, "split_mode": mode}
+        for ratio in ("2/1", "1/2"):
+            yield {"flags": flags, "split": ratio}
+
+
+def execute_sweep(data, plan, available_models, current_gpus, controller):
+    import_path(ROOT / "runner")
+    import normiebench
+
+    path = sweep_record(data["sweep_id"])
+    record = controller.worker.read_json(path)
+    reports = []
+    record["status"] = "running"
+    controller.worker.write_json(path, record)
+
+    def evaluate(backend, variant):
+        request = {"model": plan["model"], "backend": backend, "gpus": plan["gpus"], **variant}
+        row = {"request": request}
+        try:
+            selected = settings(request, available_models, current_gpus)
+            approved = normiebench.plan(selected)
+            if (approved["engine_sha256"] != plan["engines"][backend]
+                    or approved["model_files"] != plan["weights"]):
+                raise ValueError("The benchmark engine or model changed after approval")
+            names = queue_reports(sandbox(selected, plan_fingerprint(approved)))
+            if not names:
+                raise ValueError("The engine returned no benchmark report")
+            report = controller.worker.read_json(REPORTS / names[-1])
+            row.update(report=names[-1], score=report["scores"]["score"],
+                       stable=report["scores"]["stable"])
+            reports.extend(names)
+        except (OSError, ValueError, KeyError, QueuedBenchmarkFailure) as error:
+            row["error"] = str(error)
+        record["trials"].append(row)
+        if row.get("stable") and row["score"] > record["winners"].get(backend, {}).get("score", -1):
+            record["winners"][backend] = row
+        controller.worker.write_json(path, record)
+
+    try:
+        for backend in plan["engines"]:
+            for variant in sweep_variants(plan):
+                evaluate(backend, variant)
+            winner = record["winners"].get(backend)
+            if winner:
+                for variant in followup_variants(winner["request"], plan["threads"], backend,
+                                                 len(plan["gpus"]) == 2):
+                    evaluate(backend, variant)
+    except (Exception, KeyboardInterrupt):
+        record["status"] = "interrupted"
+        controller.worker.write_json(path, record)
+        raise
+    record["status"] = "complete" if record["winners"] else "no stable result"
+    controller.worker.write_json(path, record)
+    return {"reports": reports}
+
+
+def optimization_dispatch(data, available_models, current_gpus, controller, queue_worker):
+    operation = data["op"]
+    if operation == "normiebench-optimize-save":
+        record = controller.worker.read_json(sweep_record(data.get("sweep_id")))
+        if record["status"] != "complete" or not record["winners"]:
+            raise ValueError("Wait for a completed sweep with a stable result")
+        if data.get("model") != record["model"]:
+            raise ValueError("Select the model tested by this sweep before saving")
+        import_path(ROOT / "runner")
+        import normiebench
+
+        winners = {}
+        for row in record["winners"].values():
+            request = row["request"]
+            selected = settings(request, available_models, current_gpus)
+            normiebench.tuning_values(selected, True)
+            saved = {"flags": selected.flag}
+            if len(selected.gpu) == 2:
+                saved.update(gpus=request["gpus"], split=selected.split, split_mode=selected.split_mode)
+            winners[defaults_key(request)] = saved
+        with LOCK:
+            entries = model_defaults() | winners
+            write_model_defaults(entries)
+        return {"model_defaults": entries}
+    try:
+        plan = optimization_plan(data.get("model"), available_models, current_gpus)
+        fingerprint = plan_fingerprint(plan)
+        if operation == "normiebench-optimize-run" and data.get("fingerprint") != fingerprint:
+            raise ValueError("Review the current optimization plan before starting")
+    except (OSError, ValueError) as error:
+        if queue_worker and operation == "normiebench-optimize-run":
+            path = sweep_record(data.get("sweep_id"))
+            if path.is_file():
+                record = controller.worker.read_json(path)
+                record.update(status="failed", error=str(error))
+                controller.worker.write_json(path, record)
+        raise
+    if operation == "normiebench-optimize-preview":
+        count = sum(1 for _ in sweep_variants(plan)) * len(plan["engines"])
+        return {"plan": plan, "count": count, "fingerprint": fingerprint, "sweep_id": uuid.uuid4().hex}
+    if operation != "normiebench-optimize-run":
+        raise ValueError("Unknown optimization operation")
+    if queue_worker:
+        return execute_sweep(data, plan, available_models, current_gpus, controller)
+    path = sweep_record(data.get("sweep_id"))
+    with LOCK:
+        if path.exists():
+            record = controller.worker.read_json(path)
+            if fingerprint != record["fingerprint"]:
+                raise ValueError("This identifier belongs to a different sweep")
+            return {"message": "This sweep is already queued or complete."}
+        controller.worker.write_json(path, {"model": plan["model"], "status": "queued",
+                                            "fingerprint": fingerprint, "trials": [], "winners": {}})
+        try:
+            return queue_suite({**data, "gpus": plan["gpus"], "suite": "Optimize settings",
+                                "placement": "end"}, controller)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
 
 
 def models(controller):
@@ -248,11 +431,11 @@ def queue_suite(data, controller):
     pair = uuid.uuid4().hex
     request = {key: data[key] for key in (
         "op", "suite", "model", "backend", "gpus", "flags", "compare",
-        "split", "split_mode", "tuning", "fingerprint"
+        "split", "split_mode", "tuning", "fingerprint", "sweep_id"
     ) if key in data}
     spec = {"version":1, "kind":"benchmark", "profile":"local-suite", "pair_id":pair,
             "model":data["model"], "gpu":gpu, "request":request,
-            "timeout_seconds":21600 if data["op"] == "normiebench-standard-run" else 7200,
+            "timeout_seconds":21600 if data["op"] != "normiebench-run" else 7200,
             "label":data.get("suite", "NormieBench") + " · " + data["model"]}
     if "fan_percent" in data:
         spec["fan_percent"] = data["fan_percent"]
@@ -278,6 +461,11 @@ def queue_suite(data, controller):
 def dispatch(data, controller, queue_worker=False):
     global PROCESS, GROUP
     operation = data["op"]
+    if operation == "normiebench-optimize-status":
+        path = sweep_record(data.get("sweep_id"))
+        if not path.is_file():
+            raise ValueError("This optimization sweep could not be found")
+        return {"optimization": controller.worker.read_json(path)}
     if operation in {"normiebench-report","normiebench-submit-public"}:
         name = data.get("name", "")
         if not isinstance(name, str) or not REPORT.fullmatch(name):
@@ -313,6 +501,8 @@ def dispatch(data, controller, queue_worker=False):
     if operation == "normiebench-gpus":
         return {"gpus": current_gpus}
     available_models = models(controller)
+    if operation.startswith("normiebench-optimize-"):
+        return optimization_dispatch(data, available_models, current_gpus, controller, queue_worker)
     if operation == "normiebench-state":
         import_path(ROOT / "runner")
         import evalplus_local
@@ -339,7 +529,12 @@ def dispatch(data, controller, queue_worker=False):
         return standard_dispatch(data, available_models, current_gpus, controller, queue_worker)
     selected = settings(data, available_models, current_gpus)
     key = defaults_key(dict(data, suite="normiebench"))
-    selected.flag = merge_flags(model_defaults().get(key, {}).get("flags", []), selected.flag)
+    saved = model_defaults().get(key, {})
+    selected.flag = merge_flags(saved.get("flags", []), selected.flag)
+    if saved.get("gpus") == data.get("gpus") and len(selected.gpu) == 2 and not selected.split:
+        selected.split = saved.get("split")
+        if selected.split_mode == "layer":
+            selected.split_mode = saved.get("split_mode", "layer")
     if selected.split_mode not in ("layer", "row", "tensor"):
         raise ValueError("Choose a supported split mode")
     import_path(ROOT / "runner")
@@ -350,10 +545,8 @@ def dispatch(data, controller, queue_worker=False):
     runs = [argparse.Namespace(**(vars(selected) | {"gpu": [gpu]}))
             for gpu in selected.gpu] if compare else [selected]
     previews = [normiebench.plan(run) for run in runs]
-    def fingerprint_for(plan):
-        return hashlib.sha256(json.dumps(plan, indent=2, sort_keys=True).encode()).hexdigest()
-    fingerprints = [fingerprint_for(preview) for preview in previews]
-    fingerprint = fingerprint_for(fingerprints) if compare else fingerprints[0]
+    fingerprints = [plan_fingerprint(preview) for preview in previews]
+    fingerprint = plan_fingerprint(fingerprints) if compare else fingerprints[0]
     if operation == "normiebench-preview":
         plans = {"plans": previews} if compare else {"plan": previews[0]}
         return {**plans, "fingerprint": fingerprint, "model": data["model"], "gpus": data.get("gpus", [])}
