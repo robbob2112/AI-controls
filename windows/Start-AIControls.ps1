@@ -2,6 +2,7 @@
 param(
     [string]$Engine,
     [string]$VulkanEngine,
+    [string[]]$AlternateEngine = @(),
     [string]$EvalPlusFixtures,
     [string]$EvalPlusImage,
     [string]$EvalPlusDistro,
@@ -21,6 +22,7 @@ param(
     [string]$LanAddress,
     [string]$LanSubnet,
     [string]$LhmSensor,
+    [string]$LhmLogDirectory,
     [string]$TemperatureFile
 )
 
@@ -75,10 +77,12 @@ $options = @('--engine', $Engine, '--backend', $Backend, '--reports', $Reports,
 foreach ($folder in $ModelsDirectory) { $options += @('--models-dir', $folder) }
 if ($SplitModels) { $options += @('--split-models', $SplitModels) }
 if ($LhmSensor) { $options += @('--lhm-sensor', $LhmSensor) }
+if ($LhmLogDirectory) { $options += @('--lhm-log-dir', $LhmLogDirectory) }
 if ($TemperatureFile) { $options += @('--temperature-file', $TemperatureFile) }
 if ($LanAddress) { $options += @('--lan-address', $LanAddress) }
 if ($LanSubnet) { $options += @('--lan-subnet', $LanSubnet) }
 if ($VulkanEngine) { $options += @('--vulkan-engine', $VulkanEngine) }
+foreach ($entry in $AlternateEngine) { $options += @('--alternate-engine', $entry) }
 if ($EvalPlusFixtures) { $options += @('--evalplus-fixtures', $EvalPlusFixtures) }
 if ($EvalPlusImage) { $options += @('--evalplus-image', $EvalPlusImage) }
 if ($EvalPlusDistro) { $options += @('--evalplus-distro', $EvalPlusDistro) }

@@ -1,8 +1,10 @@
 """Host status, saved reports, and local model runtime controls."""
 
 import base64
+import csv
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -10,6 +12,7 @@ import re
 import shutil
 import socket
 import subprocess
+import time
 from threading import Event, Lock
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -227,26 +230,68 @@ def libre_temperature(sensor):
 
 def windows_sensors():
     provider_query = (
+        "$libre = Get-Process -Name LibreHardwareMonitor -ErrorAction SilentlyContinue; "
         "foreach ($provider in 'LibreHardwareMonitor','OpenHardwareMonitor') { "
         "$namespace = 'root/' + $provider; "
         "$readings = @(Get-CimInstance -Namespace $namespace -ClassName Sensor -ErrorAction SilentlyContinue | "
         "Where-Object { $null -ne $_.Value -and $_.SensorType -in 'Temperature','Load','Fan','Voltage','Power','Clock',"
         "'Data','SmallData','Throughput','Control','Level' } | "
-        "Select-Object -First 240 Parent,Name,SensorType,Value); "
+        "Select-Object -First 240 Identifier,Parent,Name,SensorType,Value); "
         "if ($readings.Count) { "
-        "[pscustomobject]@{provider=$provider; sensors=$readings} | ConvertTo-Json -Depth 4 -Compress; break } }"
+        "$name = if ($libre) { 'Libre Hardware Monitor' } else { 'Open Hardware Monitor' }; "
+        "[pscustomobject]@{provider=$name; namespace=$namespace; sensors=$readings} | ConvertTo-Json -Depth 4 -Compress; break } }"
     )
     try:
         output = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", provider_query],
                                          text=True, timeout=8, creationflags=NO_WINDOW).strip()
         if output:
-            return json.loads(output)
+            result = json.loads(output)
+            result["sensors"] = [sensor for sensor in result["sensors"] if not (
+                sensor["SensorType"] == "Temperature" and re.match(r"/(?:intel|amd)cpu/", sensor["Parent"] or "", re.I)
+                and sensor["Value"] <= 0)]
+            return result
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return {"provider": None, "sensors": []}
 
 
-def status(folder, gpu):
+def monitor_log(folder):
+    if not folder:
+        return None
+    try:
+        latest = max(folder.glob("LibreHardwareMonitorLog-*.csv"), key=lambda path: path.stat().st_mtime)
+        if time.time() - latest.stat().st_mtime > 150:
+            return None
+        with latest.open("rb") as stream:
+            identifiers = next(csv.reader([stream.readline().decode("utf-8-sig")]))
+            names = next(csv.reader([stream.readline().decode("utf-8")]))
+            offset = stream.tell()
+            stream.seek(max(offset, latest.stat().st_size - 131072))
+            tail = stream.read().decode("utf-8", errors="replace")
+        rows = tail.splitlines()
+        row = next(csv.reader([rows[-1] if tail.endswith(("\n", "\r")) else rows[-2]]))
+        if len(row) != len(identifiers) or len(names) != len(identifiers):
+            return None
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+    sensors = []
+    types = {name.lower(): name for name in ("Temperature", "Load", "Fan", "Voltage", "Power", "Clock",
+                                             "Data", "SmallData", "Throughput", "Control", "Level")}
+    for identifier, name, raw in zip(identifiers[1:], names[1:], row[1:]):
+        path = identifier.rsplit("/", 2)
+        if len(path) != 3 or path[1] not in types:
+            continue
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            sensors.append({"Identifier": identifier, "Name": name, "Value": value, "Parent": path[0],
+                            "SensorType": types[path[1]]})
+    return {"provider": "Libre Hardware Monitor", "source": "sensor log", "sensors": sensors}
+
+
+def status(folder, gpu, lhm_log_dir=None):
     sensors = {"provider": None, "sensors": []}
     if os.name == "nt":
         script = (
@@ -259,7 +304,7 @@ def status(folder, gpu):
         )
         computer = json.loads(subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                                                      text=True, timeout=12, creationflags=NO_WINDOW))
-        sensors = windows_sensors()
+        sensors = monitor_log(lhm_log_dir) or windows_sensors()
     else:
         def hardware_value(name):
             path = Path("/sys/class/dmi/id") / name

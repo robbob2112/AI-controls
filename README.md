@@ -19,6 +19,10 @@ memory sensors. Chat conversations and instructions are saved in the browser.
 Linux BMC cooling and the authenticated multi-host gateway are configured separately.
 
 On Windows, install Python 3.12 or later with its `py` launcher, your GPU driver, and optionally Ollama.
+For CPU, motherboard, and storage sensor graphs, install
+[Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases)
+with the signed [PawnIO driver](https://pawnio.eu/). Start Libre Hardware Monitor so AI Controls
+can read its WMI data. NVIDIA GPU temperature remains available from the NVIDIA driver.
 From the checkout, this command selects a backend, downloads and verifies the official engine,
 uses the detected physical CPU core count, and starts the local page:
 
@@ -62,6 +66,10 @@ reordered or removed, and cool the GPU toward its starting temperature. Results 
 using the currently installed engine. If a reviewed Vulkan build exposes the same NVIDIA card as CUDA,
 pass its `llama-bench.exe` with `-VulkanEngine` to select either backend or queue both optimization sweeps
 sequentially. On Linux the equivalent option is `--vulkan-engine`.
+Register additional reviewed llama.cpp binaries with `-AlternateEngine 'release label=C:\path\llama-bench.exe'`
+or repeated `--alternate-engine LABEL=PATH` options on Linux. Benchmark Control shows the picker when
+the selected backend has multiple builds on the detected GPU. The configured default stays selected
+until you choose another build. Reports record the chosen build.
 
 ### Standardized coding suites on the portable pages
 
@@ -98,9 +106,16 @@ For Vulkan on Windows, use the `Identifier` of the matching GPU core temperature
 `-Backend vulkan -LhmSensor '<identifier>'`. To list candidates from Libre Hardware Monitor:
 
 ```powershell
-Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor |
+Get-CimInstance -Namespace root/OpenHardwareMonitor -ClassName Sensor |
   Where-Object SensorType -eq 'Temperature' | Select-Object Name, Identifier, Value
 ```
+
+If your release publishes to `root/LibreHardwareMonitor`, use that namespace in the same query.
+If the app displays readings that WMI does not publish correctly, turn on **Options → Log Sensors**
+in Libre Hardware Monitor and pass its folder with `-LhmLogDirectory`. AI Controls will use a fresh
+sensor CSV log when available.
+Open Status and select a reading from **Hardware monitor sensors** in the history chart. The sensors
+that appear depend on which readings the driver exposes for your hardware.
 
 On Linux Vulkan, pass `--backend vulkan --temperature-file /path/to/the/gpu/temp1_input` to read the correct
 GPU’s `hwmon` sensor. The temperature should be in degrees Celsius or millidegrees Celsius. The Vulkan

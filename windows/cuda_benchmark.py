@@ -54,6 +54,15 @@ def visible_cuda(engine):
     return [name for name in devices(engine) if name.upper().startswith("CUDA")]
 
 
+def build_label(engine):
+    result = subprocess.run([str(engine), "--offline", "--version"], env=engine_env([str(engine.parent)]),
+                            capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW)
+    version = re.search(r"\bbuild\s+(\d+)\s*,\s*commit\s+([0-9a-f]+)", result.stdout + result.stderr, re.I)
+    if version:
+        return f"b{version[1]} ({version[2]})"
+    return "Configured build"
+
+
 class ThermalMonitor:
     def __init__(self, index, ceiling, resume, stop=None, sensor=None):
         if not 45 <= resume < ceiling <= 95:

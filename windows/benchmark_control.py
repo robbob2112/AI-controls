@@ -3,10 +3,12 @@
 import argparse
 from dataclasses import dataclass, field
 from datetime import datetime
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
 import json
 from pathlib import Path
+import re
 import socket
 from subprocess import SubprocessError
 import threading
@@ -57,6 +59,26 @@ class Benchmarks:
                 raise ValueError("The Vulkan engine must expose the same NVIDIA GPU as the primary CUDA engine")
             target, details = targets[0]
             self.engines["vulkan"] = (engine, target, details)
+        self.builds = {backend: {"default": (*target, cuda_benchmark.build_label(target[0]))}
+                       for backend, target in self.engines.items()}
+        for entry in self.options.alternate_engine:
+            label, separator, name = entry.partition("=")
+            if not separator or not label.strip() or len(label) > 70:
+                raise ValueError("Set alternate engines as a label, an equals sign, and a reviewed executable path")
+            engine = Path(name).resolve(strict=True)
+            discovered = cuda_benchmark.devices(engine)
+            matched = False
+            for backend, (default, _, info) in self.engines.items():
+                if engine == default:
+                    continue
+                devices_on_card = [(device, detail) for device, detail in discovered.items()
+                                   if device.lower().startswith(backend) and detail["gpu"] == info["gpu"]]
+                if len(devices_on_card) == 1:
+                    identifier = sha256(str(engine).encode()).hexdigest()[:16]
+                    self.builds[backend][identifier] = (engine, *devices_on_card[0], label.strip())
+                    matched = True
+            if not matched:
+                raise ValueError("An alternate engine must expose the configured GPU on an installed backend")
         self.options.reports.mkdir(parents=True, exist_ok=True)
         self.history = History(self.options.reports)
         self.evalplus = (standardized.EvalPlus(self.options.evalplus_fixtures, self.options.evalplus_image,
@@ -73,6 +95,12 @@ class Benchmarks:
         if self.options.temperature_file:
             return local_controls.temperature_file(self.options.temperature_file)
         if self.options.lhm_sensor:
+            logged = local_controls.monitor_log(self.options.lhm_log_dir)
+            if logged:
+                sensor = next((item for item in logged["sensors"] if item["Identifier"] == self.options.lhm_sensor
+                               and item["SensorType"] == "Temperature"), None)
+                if sensor:
+                    return sensor["Value"]
             return local_controls.libre_temperature(self.options.lhm_sensor)
         if self.backend == "cuda":
             return cuda_benchmark.gpu_status(self.options.gpu)["temperature"]
@@ -113,7 +141,7 @@ class Benchmarks:
         runtime["models"] = [item for item in runtime["models"] if 0 < item.get("size", 0) <= self.gpu_weight_limit]
         split = []
         if self.options.split_models:
-            hardware = local_controls.status(self.options.reports, self.gpu())
+            hardware = self.host_status()
             free = hardware["computer"].get("FreePhysicalMemory")
             split = model_fit.split_inventory(self.options.split_models, self.gpu_weight_limit, free)
         return {**runtime, "local_files": sorted({path.name for name, path in self.inventory().items()
@@ -129,7 +157,9 @@ class Benchmarks:
             return {"host": socket.gethostname(), "models": models, "device": self.device, "backend": self.backend,
                     "gpu": gpu, "threads": self.options.threads, "current": self.current.copy(), "result": self.result,
                     "defaults": self.defaults(), "pending": list(self.pending),
-                    "engines": {name: {"device": device, "gpu": detail["gpu"], "defaults": self.defaults(name)}
+                    "engines": {name: {"device": device, "gpu": detail["gpu"], "defaults": self.defaults(name),
+                                       "builds": [{"id": key, "label": build[3], "device": build[1]}
+                                                  for key, build in self.builds[name].items()]}
                                 for name, (_, device, detail) in self.engines.items()},
                     "workloads": cuda_benchmark.PROFILE["diagnostics"] + cuda_benchmark.PROFILE["workloads"],
                     "repetitions": cuda_benchmark.PROFILE["repetitions"],
@@ -138,13 +168,16 @@ class Benchmarks:
     def monitor_host(self):
         while not self.shutdown.is_set():
             try:
-                self.history.record(local_controls.status(self.options.reports, self.gpu()))
+                self.history.record(self.host_status())
             except (OSError, ValueError, SubprocessError):
                 pass
             self.shutdown.wait(60)
 
+    def host_status(self):
+        return local_controls.status(self.options.reports, self.gpu(), self.options.lhm_log_dir)
+
     def start(self, model, optimize, settings=None, *, placement="now", earliest="", cooldown=0, backend=None,
-              suite="normiebench", coding_settings=None):
+              suite="normiebench", coding_settings=None, engine_build="default"):
         if type(optimize) is not bool:
             raise ValueError("Choose benchmark or optimization sweep")
         path = self.inventory().get(model)
@@ -164,6 +197,8 @@ class Benchmarks:
                 raise ValueError("Choose a configured coding suite without a NormieBench sweep")
             coding_settings = standardized.settings({} if coding_settings is None else coding_settings)
         targets = list(self.engines) if backend == "all" else [backend or self.backend]
+        if not isinstance(engine_build, str) or any(engine_build not in self.builds[target] for target in targets):
+            raise ValueError("Choose an installed build for the selected backend")
         if not isinstance(earliest, str):
             raise ValueError("Choose a valid start time")
         scheduled = datetime.fromisoformat(earliest).timestamp() if earliest else 0
@@ -172,6 +207,7 @@ class Benchmarks:
             if len(self.pending) + len(targets) > 50:
                 raise ValueError("The benchmark queue already has 50 tests")
             jobs = [{"id": uuid4().hex, "model": model, "label": path.name, "backend": target, "optimize": optimize,
+                     "engine_build": engine_build, "engine_label": self.builds[target][engine_build][3],
                      "flags": self.defaults(target).get(model, []) if settings is None else local_controls.benchmark_flags(settings),
                      "earliest": scheduled, "cooldown": cooldown, "suite": suite,
                      "coding_settings": coding_settings} for target in targets]
@@ -232,7 +268,10 @@ class Benchmarks:
             path = self.inventory().get(job["model"])
             if not path:
                 raise ValueError("The queued model is no longer installed")
-            engine, device, _ = self.engines[backend]
+            build_id = job.get("engine_build", "default")
+            if build_id not in self.builds[backend]:
+                raise ValueError("The queued llama.cpp build is no longer installed")
+            engine, device, _, label = self.builds[backend][build_id]
             initial = self.temperature()
             monitor = cuda_benchmark.ThermalMonitor(options.gpu, options.stop_temp, options.resume_temp,
                                                     self.stopping, self.temperature)
@@ -247,6 +286,7 @@ class Benchmarks:
                                            job["coding_settings"], monitor, progress)
             report["local_job"] = {key: job[key] for key in ("label", "optimize", "flags", "cooldown")}
             report["local_job"]["suite"] = suite
+            report["local_job"].update(engine_build=build_id, engine_label=label)
             saved = cuda_benchmark.save(options.reports, report)
             with self.lock:
                 self.result = {"report": saved.name, "scores": report.get("scores"),
@@ -364,7 +404,7 @@ class Page(BaseHTTPRequestHandler):
             if window not in {"1", "6", "24", "168"}:
                 self.reply(400, {"error": "Choose a supported history window"})
                 return
-            self.reply(200, {"samples": benchmarks.history.read(int(window))})
+            self.reply(200, {"samples": benchmarks.history.read(int(window)), "sensors": benchmarks.history.sensors()})
             return
         if path in assets:
             filename, media_type = assets[path]
@@ -381,7 +421,7 @@ class Page(BaseHTTPRequestHandler):
                 self.reply(404, {"error": str(error)})
             return
         actions = {"/api/state": benchmarks.state,
-                   "/api/status": lambda: local_controls.status(folder, benchmarks.gpu()),
+                   "/api/status": benchmarks.host_status,
                    "/api/model-download": self.server.downloads.state,
                    "/api/results": lambda: local_controls.results(folder),
                    "/api/models": benchmarks.model_inventory}
@@ -433,7 +473,8 @@ class Page(BaseHTTPRequestHandler):
                 result = benchmarks.start(data["model"], data.get("optimize", False), data.get("settings"),
                                           placement=data.get("placement", "now"), earliest=data.get("earliest", ""),
                                           cooldown=data.get("cooldown", 0), backend=data.get("backend"),
-                                          suite=data.get("suite", "normiebench"), coding_settings=data.get("coding_settings"))
+                                          suite=data.get("suite", "normiebench"), coding_settings=data.get("coding_settings"),
+                                          engine_build=data.get("engine_build", "default"))
             elif self.path == "/api/save":
                 result = benchmarks.save_settings(data["model"])
             elif self.path == "/api/save-manual":
@@ -454,6 +495,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", required=True, type=Path)
     parser.add_argument("--vulkan-engine", type=Path, help="Optional Vulkan engine for the same NVIDIA GPU")
+    parser.add_argument("--alternate-engine", action="append", default=[], help="Additional reviewed build as LABEL=PATH")
     parser.add_argument("--evalplus-fixtures", type=Path, help="Directory containing the official EvalPlus datasets")
     parser.add_argument("--evalplus-image", help="Official EvalPlus Docker image pinned by digest")
     parser.add_argument("--evalplus-distro", help="WSL distribution running the Docker daemon on Windows")
@@ -469,6 +511,7 @@ def main():
     sensors = parser.add_mutually_exclusive_group()
     sensors.add_argument("--temperature-file", type=Path)
     sensors.add_argument("--lhm-sensor", help="Exact LibreHardwareMonitor GPU temperature sensor Identifier")
+    parser.add_argument("--lhm-log-dir", type=Path, help="Libre Hardware Monitor directory containing its sensor CSV log")
     parser.add_argument("--stop-temp", type=int, default=83)
     parser.add_argument("--resume-temp", type=int, default=74)
     parser.add_argument("--port", type=int, default=8765)

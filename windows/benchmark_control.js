@@ -62,9 +62,8 @@ async function refresh() {
     if (!manualReady) { loadPreset(); manualReady = true; }
     document.title = `${state.host} · Benchmark Control`;
     const temperature = state.gpu.temperature == null ? "Temperature sensor unavailable" : `${state.gpu.temperature} °C`;
-    const backend = state.engines[by("backend").value];
-    if (by("gpu").value !== backend.device) by("gpu").replaceChildren(new Option(backend.gpu, backend.device));
-    by("gpu-summary").textContent = `${state.host} · ${backend.device} · ${temperature}`;
+    const build = updateBuilds();
+    by("gpu-summary").textContent = `${state.host} · ${build.device} · ${temperature}`;
     by("optimize-all").hidden = Object.keys(state.engines).length < 2;
     renderQueue(state);
     if (!state.models.length) status.textContent = "No compatible installed models found.";
@@ -107,7 +106,8 @@ function renderQueue(state) {
   by("queue-rows").replaceChildren(...pending.map((job, index) => {
     const row = document.createElement("tr");
     const suite = state.coding_suites[job.suite]?.name || "NormieBench";
-    row.insertCell().textContent = `${job.label} · ${job.backend?.toUpperCase() || ""} · ${job.optimize ? "Optimization sweep" : suite}`;
+    row.insertCell().textContent = [job.label, job.backend?.toUpperCase(), job.engine_label,
+      job.optimize ? "Optimization sweep" : suite].filter(Boolean).join(" · ");
     row.insertCell().textContent = job.earliest ? new Date(job.earliest * 1000).toLocaleString() : "Next available";
     const actions = row.insertCell();
     for (const [label, action, disabled] of [["Up", "up", !index], ["Down", "down", index === pending.length - 1],
@@ -126,7 +126,7 @@ function renderQueue(state) {
 function preview(optimize, chosenSettings, all = false) {
   const earliest = by("earliest").value;
   const backend = by("backend").value;
-  const device = selectedState.engines[backend].device;
+  const build = updateBuilds();
   const suite = by("suite").value;
   const coding = selectedState.coding_suites[suite];
   const codingSettings = coding ? Object.fromEntries(Object.entries(codingFields).map(([key, id]) => {
@@ -136,9 +136,11 @@ function preview(optimize, chosenSettings, all = false) {
   if (coding && Object.values(codingFields).some(id => !by(id).checkValidity())) return;
   approvedPlan = {model: model.value, optimize, settings: chosenSettings,
     placement: by("placement").value, earliest: earliest ? new Date(earliest).toISOString() : "",
-    cooldown: Number(by("cooldown").value), backend: all ? "all" : backend, suite, coding_settings: codingSettings};
+    cooldown: Number(by("cooldown").value), backend: all ? "all" : backend, suite, coding_settings: codingSettings,
+    engine_build: all ? "default" : build.id};
   const description = [
-    `${model.selectedOptions[0].textContent} · ${all ? "All installed backends, one at a time" : `${device} · ${backend.toUpperCase()}`}`,
+    `${model.selectedOptions[0].textContent} · ${all ? "Default build for each backend, one at a time"
+      : `${build.device} · ${backend.toUpperCase()} · ${build.label}`}`,
     ...(coding ? [`${coding.name} ${coding.version}: ${Math.min(codingSettings.limit || coding.tasks, coding.tasks)} of ${coding.tasks} cases.`,
       ...(suite === "timed" ? [`Repeats cases for ${codingSettings.duration} seconds once the model is ready.`] : []),
       "Generates answers with the local model and grades them in the offline container."]
@@ -184,6 +186,9 @@ async function reviewReplay(name) {
   model.value = matched[0].id;
   by("backend").value = report.backend;
   by("backend").onchange();
+  const original = report.local_job?.engine_build;
+  const build = original && [...by("engine-build").options].some(option => option.value === original);
+  if (build) by("engine-build").value = original;
   const suite = report.local_job?.suite || "normiebench";
   if (suite !== "normiebench") {
     if (!selectedState.coding_suites[suite]) { status.textContent = "The saved report’s coding suite is unavailable."; return; }
@@ -200,7 +205,7 @@ async function reviewReplay(name) {
   for (const [key, value] of Object.entries(prior)) if (value !== undefined) by(key).value = value;
   if (!by("manual").checkValidity()) { status.textContent = "Review unsupported settings before replay."; return; }
   preview(report.local_job?.optimize === true, settings());
-  status.textContent = `Reviewing ${name}. The replay uses the currently installed engine.`;
+  status.textContent = `Reviewing ${name}.${original && !build ? " The original build is unavailable; using the default." : ""}`;
 }
 let manualReady = false;
 function loadPreset(useReference = false) {
@@ -224,10 +229,26 @@ by("suite").onchange = () => {
   by("coding-tokens").value = ["fixed", "timed"].includes(by("suite").value) ? 2048 : 1024;
   controls();
 };
-by("backend").onchange = () => {
-  model.onchange();
-  const {gpu, device} = selectedState.engines[by("backend").value];
-  by("gpu").replaceChildren(new Option(gpu, device));
+function updateBuilds() {
+  const backend = selectedState.engines[by("backend").value];
+  const builds = backend.builds || [{id: "default", label: "Configured build", device: backend.device}];
+  const selector = by("engine-build");
+  const previous = builds.find(build => build.id === selector.value) || builds[0];
+  if ([...selector.options].map(item => item.value).join("|") !== builds.map(build => build.id).join("|")) {
+    selector.replaceChildren(...builds.map(build => new Option(
+      build.id === "default" ? `${build.label} · default` : build.label, build.id)));
+  }
+  selector.value = previous.id;
+  by("engine-build-field").hidden = builds.length < 2;
+  if (by("gpu").value !== previous.device) by("gpu").replaceChildren(new Option(backend.gpu, previous.device));
+  return previous;
+}
+by("backend").onchange = () => { model.onchange(); updateBuilds(); };
+by("engine-build").onchange = () => {
+  approvedPlan = null;
+  by("preview").hidden = true;
+  updateBuilds();
+  controls();
 };
 by("reference").onclick = () => loadPreset(true);
 by("manual").onsubmit = event => { event.preventDefault(); preview(false, settings()); };

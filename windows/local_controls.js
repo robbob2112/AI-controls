@@ -14,6 +14,8 @@ let runningChat;
 let attachment;
 let attachedImage;
 const chatDefaults = "ai-controls-chat-preferences";
+const sensorUnits = {Temperature: "°C", Load: "%", Fan: "RPM", Power: "W", Voltage: "V", Clock: "MHz",
+  Data: "GB", SmallData: "MB", Throughput: "B/s", Control: "%", Level: "%"};
 
 async function api(path, data) {
   const response = await fetch(path, data ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)} : {});
@@ -57,13 +59,11 @@ async function status() {
   }));
   const monitor = state.monitor || {sensors: []};
   by("sensor-table").hidden = !monitor.sensors.length;
-  by("monitor-provider").textContent = monitor.provider ? `${monitor.provider} · ${monitor.sensors.length} readings`
+  by("monitor-provider").textContent = monitor.provider ? `${monitor.provider}${monitor.source ? ` · ${monitor.source}` : ""} · ${monitor.sensors.length} readings`
     : "A compatible Windows hardware monitor is unavailable.";
-  const units = {Temperature: "°C", Load: "%", Fan: "RPM", Power: "W", Voltage: "V", Clock: "MHz",
-    Data: "GB", SmallData: "MB", Throughput: "B/s", Control: "%", Level: "%"};
   by("monitor-sensors").replaceChildren(...monitor.sensors.filter(sensor => Number.isFinite(sensor.Value)).map(sensor => {
     const row = document.createElement("tr");
-    row.append(...[sensor.Parent, sensor.Name, `${host.format(sensor.Value)} ${units[sensor.SensorType] || ""}`]
+    row.append(...[sensor.Parent, sensor.Name, `${host.format(sensor.Value)} ${sensorUnits[sensor.SensorType] || ""}`]
       .map(value => element("td", value)));
     return row;
   }));
@@ -73,8 +73,19 @@ async function status() {
 }
 
 async function loadHistory() {
-  const {samples} = await api(`/api/history?hours=${by("history-window").value}`);
+  const {samples, sensors = []} = await api(`/api/history?hours=${by("history-window").value}`);
   historySamples = samples;
+  const menu = by("history-reading");
+  const selected = menu.value;
+  menu.querySelector("optgroup")?.remove();
+  if (sensors.length) {
+    const group = document.createElement("optgroup");
+    group.label = "Hardware monitor sensors";
+    group.append(...sensors.map(sensor => new Option(
+      `${sensor.name} · ${sensor.device} · ${sensorUnits[sensor.type] || sensor.type}`, sensor.key)));
+    menu.append(group);
+  }
+  menu.value = [...menu.options].some(option => option.value === selected) ? selected : "temperature";
   historyUpdated = Date.now();
   drawTemperatures();
 }
@@ -96,8 +107,11 @@ function drawTemperatures() {
   by("temperature-note").textContent = readings.length ? `Latest reading: ${host.format(temperatures.at(-1))} ${label.split(" · ").at(-1)}`
     : "No readings available for this selection.";
   if (!temperatures.length || width < 50) return;
-  const min = Math.floor((Math.min(...temperatures) - 5) / 10) * 10;
-  const max = Math.ceil((Math.max(...temperatures) + 5) / 10) * 10;
+  const low = Math.min(...temperatures);
+  const high = Math.max(...temperatures);
+  const step = 10 ** Math.floor(Math.log10(Math.max(high - low, Math.abs(high) * 0.05, 0.01)));
+  const min = Math.floor((low - step / 2) / step) * step;
+  const max = Math.ceil((high + step / 2) / step) * step;
   const plotHeight = height - 24;
   const start = readings[0].timestamp;
   const x = index => 42 + (width - 52) * (readings[index].timestamp - start) / Math.max(1, readings.at(-1).timestamp - start);
@@ -106,7 +120,7 @@ function drawTemperatures() {
   ctx.fillStyle = "#aab9c8";
   ctx.strokeStyle = "#2d3e4e";
   for (const degrees of [min, (min + max) / 2, max]) {
-    ctx.fillText(degrees, 4, y(degrees) + 4);
+    ctx.fillText(host.format(degrees), 4, y(degrees) + 4);
     ctx.beginPath();
     ctx.moveTo(40, y(degrees));
     ctx.lineTo(width - 8, y(degrees));
