@@ -4,11 +4,15 @@ const labels = {status: "Status", results: "AI benchmarks", models: "Model Contr
 const notice = by("notice");
 const host = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 let modelState;
-const temperatures = [];
+let historySamples = [];
+let historyUpdated = 0;
 const chatKey = "ai-controls-local-conversations";
 let threads = [];
 let activeThread;
 let sending = false;
+let runningChat;
+let attachment;
+const chatDefaults = "ai-controls-chat-preferences";
 
 async function api(path, data) {
   const response = await fetch(path, data ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)} : {});
@@ -36,8 +40,12 @@ async function status() {
     : "Local Ollama unavailable";
   const rows = {
     Computer: `${state.computer.Manufacturer} ${state.computer.Model}`, OS: state.os,
+    CPU: state.computer.CPU || "Unavailable",
     GPU: state.gpu.gpu, "GPU temperature": state.gpu.temperature == null ? "Unavailable" : `${state.gpu.temperature} °C`,
     VRAM: state.gpu.gpu_memory_bytes ? memory(state.gpu.gpu_memory_bytes) : "Unavailable",
+    "VRAM in use": state.gpu.gpu_used_bytes != null ? memory(state.gpu.gpu_used_bytes) : "Unavailable",
+    "GPU power": state.gpu.gpu_watts == null ? "Unavailable" : `${state.gpu.gpu_watts} W`,
+    "GPU fan": state.gpu.gpu_fan_percent == null ? "Unavailable" : `${state.gpu.gpu_fan_percent}%`,
     "System memory": memory(state.computer.TotalPhysicalMemory), "Free report storage": memory(state.disk_free),
     "Local inference": state.ollama.available ? `Ollama · ${state.ollama.loaded.length} loaded` : "Ollama unavailable",
   };
@@ -46,12 +54,15 @@ async function status() {
     group.append(element("dt", name), element("dd", value));
     return group;
   }));
-  const temperature = state.gpu.temperature;
-  if (Number.isFinite(temperature)) {
-    temperatures.push(temperature);
-    if (temperatures.length > 180) temperatures.shift();
+  if (Date.now() - historyUpdated >= 30_000) {
+    await loadHistory();
   }
-  by("temperature-note").textContent = temperature == null ? "GPU temperature unavailable" : `Now ${temperature} °C`;
+}
+
+async function loadHistory() {
+  const {samples} = await api(`/api/history?hours=${by("history-window").value}`);
+  historySamples = samples;
+  historyUpdated = Date.now();
   drawTemperatures();
 }
 
@@ -64,17 +75,25 @@ function drawTemperatures() {
   canvas.height = height * scale;
   const ctx = canvas.getContext("2d");
   ctx.scale(scale, scale);
+  const metric = by("history-reading").value;
+  const readings = historySamples.filter(sample => Number.isFinite(sample[metric]));
+  const temperatures = readings.map(sample => sample[metric] / (metric === "gpu_used_bytes" ? 1024 ** 3 : 1));
+  const label = by("history-reading").selectedOptions[0].textContent;
+  by("reading-title").textContent = label;
+  by("temperature-note").textContent = readings.length ? `Latest reading: ${host.format(temperatures.at(-1))} ${label.split(" · ").at(-1)}`
+    : "No readings available for this selection.";
   if (!temperatures.length || width < 50) return;
   const min = Math.floor((Math.min(...temperatures) - 5) / 10) * 10;
   const max = Math.ceil((Math.max(...temperatures) + 5) / 10) * 10;
   const plotHeight = height - 24;
-  const x = index => 42 + (width - 52) * index / Math.max(1, temperatures.length - 1);
+  const start = readings[0].timestamp;
+  const x = index => 42 + (width - 52) * (readings[index].timestamp - start) / Math.max(1, readings.at(-1).timestamp - start);
   const y = degrees => 8 + (max - degrees) * plotHeight / (max - min);
   ctx.font = "12px system-ui";
   ctx.fillStyle = "#aab9c8";
   ctx.strokeStyle = "#2d3e4e";
   for (const degrees of [min, (min + max) / 2, max]) {
-    ctx.fillText(`${degrees}°`, 4, y(degrees) + 4);
+    ctx.fillText(degrees, 4, y(degrees) + 4);
     ctx.beginPath();
     ctx.moveTo(40, y(degrees));
     ctx.lineTo(width - 8, y(degrees));
@@ -95,6 +114,20 @@ function drawTemperatures() {
 async function reports() {
   const data = await api("/api/results");
   if (!data.reports.length) notice.textContent = "No local reports yet.";
+  const builds = new Set(data.reports.filter(report => report.build).map(report => `${report.backend || "Engine"} · ${report.build}`));
+  by("engine-history").replaceChildren(...[...builds].map(build => element("li", build)));
+  const throughput = data.reports.filter(report => Number.isFinite(report.generation_rate) && report.generation_rate > 0);
+  const maximum = Math.max(1, ...throughput.map(report => report.generation_rate));
+  by("throughput-bars").replaceChildren(...throughput.map(report => {
+    const row = element("div", "");
+    row.className = "throughput-row";
+    const bar = document.createElement("meter");
+    bar.max = maximum;
+    bar.value = report.generation_rate;
+    bar.setAttribute("aria-label", `${report.file} generation tokens per second`);
+    row.append(element("span", report.file), bar, element("strong", `${host.format(report.generation_rate)} t/s`));
+    return row;
+  }));
   by("reports").replaceChildren(...data.reports.map(report => {
     const row = document.createElement("tr");
     const link = element("a", report.file);
@@ -110,11 +143,26 @@ async function reports() {
         download.href = link.href;
         download.download = report.file;
         notice.append(download);
+        const replay = element("a", "Review settings for replay");
+        replay.href = `/llama/benchmark-control?report=${encodeURIComponent(report.file)}`;
+        notice.append(" · ", replay);
+        if (detail.local_job?.optimize && detail.scores?.stable) {
+          const save = element("button", "Save winning settings for this model");
+          save.type = "button";
+          save.onclick = async () => {
+            try {
+              await api("/api/save-report", {report: report.file});
+              save.replaceWith(element("span", "Settings saved."));
+            } catch (error) { notice.textContent = error.message; }
+          };
+          notice.append(" · ", save);
+        }
       } catch (error) { notice.textContent = error.message; }
     };
     const cell = document.createElement("td");
     cell.append(link);
-    row.append(cell, ...[report.backend || "—", report.score ?? "—", report.seconds ?? "—", report.build || "—"].map(value => element("td", value)));
+    row.append(cell, ...[report.backend || "—", report.score ?? "—", report.seconds ?? "—",
+      report.generation_rate ?? "—", report.build || "—"].map(value => element("td", value)));
     return row;
   }));
 }
@@ -137,8 +185,18 @@ async function models() {
   if (modelState.models.some(item => item.name === value)) select.value = value;
   if (page === "models") {
     if (!modelState.available) notice.textContent = modelState.message;
-    by("installed-models").replaceChildren(...modelState.models.map(item =>
-      element("li", `${item.name} · ${memory(item.size)}`)));
+    by("installed-models").replaceChildren(...modelState.models.map(item => {
+      const row = element("li", `${item.name} · ${memory(item.size)} `);
+      const remove = element("button", "Remove");
+      remove.type = "button";
+      remove.onclick = async () => {
+        if (!window.confirm(`Remove ${item.name} from local Ollama?`)) return;
+        try { await api("/api/model-remove", {model: item.name}); await models(); }
+        catch (error) { notice.textContent = error.message; }
+      };
+      row.append(remove);
+      return row;
+    }), ...(modelState.local_files || []).map(name => element("li", `${name} · local GGUF`)));
     fillPreset();
   } else {
     by("chat-sync").textContent = modelState.available ? "Local Ollama online" : "Local Ollama unavailable";
@@ -146,6 +204,89 @@ async function models() {
     renderChat();
   }
 }
+
+let catalogSelection = null;
+let catalogRequest = 0;
+function showCatalogSelection() {
+  const list = by("catalog-selection");
+  list.replaceChildren();
+  if (catalogSelection) {
+    const row = element("li", `${catalogSelection.label || catalogSelection.model} · ${catalogSelection.specs || ""} `);
+    const cancel = element("button", "Remove from review");
+    cancel.type = "button";
+    cancel.onclick = () => { catalogSelection = null; showCatalogSelection(); };
+    row.append(cancel);
+    list.append(row);
+  }
+  by("catalog-install").disabled = !catalogSelection;
+}
+
+async function lookupCatalog(family = "") {
+  const request = ++catalogRequest;
+  const source = by("catalog-source").value;
+  const feedback = by("catalog-status");
+  by("catalog-back").hidden = !family;
+  by("catalog-card").hidden = !family;
+  by("catalog-description").textContent = family ? "Loading description…" : "";
+  if (family) api("/api/model-card", {source, family}).then(data => {
+    if (request === catalogRequest) by("catalog-description").replaceChildren(
+      ...(data.description || "Publisher description unavailable.").split(/\n\n+/).map(text => element("p", text)));
+  }).catch(() => {
+    if (request === catalogRequest) by("catalog-description").textContent = "Publisher description unavailable.";
+  });
+  by("catalog-results").replaceChildren();
+  feedback.textContent = "Searching the selected public catalog…";
+  try {
+    const {matches} = await api("/api/model-search", {source, query: by("catalog-query").value, family});
+    if (request !== catalogRequest) return;
+    feedback.textContent = matches.length ? (family || "Choose a model family to see its versions.") : "No matching models.";
+    by("catalog-results").replaceChildren(...matches.map(match => {
+      const row = document.createElement("li");
+      const open = element("button", match.family === true ? match.name : `Review ${match.label || match.name}`);
+      open.type = "button";
+      open.onclick = () => {
+        if (match.family === true) lookupCatalog(match.name);
+        else {
+          catalogSelection = {source, family, model: match.name, label: match.label, specs: match.specs};
+          showCatalogSelection();
+        }
+      };
+      row.append(open, " ", element("span", [match.purpose, match.specs].filter(Boolean).join(" · ")));
+      if (match.description) row.append(element("p", match.description));
+      if (match.url?.startsWith("https://")) {
+        const link = element("a", "Publisher");
+        link.href = match.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        row.append(" ", link);
+      }
+      return row;
+    }));
+  } catch (error) { if (request === catalogRequest) feedback.textContent = error.message; }
+}
+
+async function downloadStatus() {
+  try {
+    const data = await api("/api/model-download");
+    if (data.status === "idle") return;
+    const progress = data.total ? ` · ${Math.min(100, Math.round(100 * data.completed / data.total))}%` : "";
+    by("catalog-progress").textContent = `${data.model} · ${data.error || data.status}${progress}`;
+    if (data.status === "complete") await models();
+    if (["queued", "downloading", "registering"].includes(data.status)) setTimeout(downloadStatus, 1500);
+  } catch (error) { by("catalog-progress").textContent = error.message; }
+}
+
+by("catalog-search").onsubmit = event => { event.preventDefault(); lookupCatalog(); };
+by("catalog-back").onclick = () => lookupCatalog();
+by("catalog-install").onclick = async () => {
+  by("catalog-install").disabled = true;
+  try {
+    await api("/api/model-download", catalogSelection);
+    catalogSelection = null;
+    await downloadStatus();
+  } catch (error) { by("catalog-progress").textContent = error.message; }
+  finally { showCatalogSelection(); }
+};
 
 async function modelAction(action) {
   const name = by("model").value;
@@ -171,14 +312,22 @@ function saveChats() {
 
 function openChat(index) {
   activeThread = index;
+  attachment = null;
+  by("attachment-label").textContent = "";
   const model = threads[index]?.model;
   if (modelState?.models.some(item => item.name === model)) by("chat-model").value = model;
+  const settings = threads[index]?.settings || {};
+  for (const id of ["chat-context-size", "chat-temperature", "chat-reply-tokens", "chat-seed", "chat-instructions"]) {
+    by(id).value = settings[id] ?? "";
+  }
+  by("chat-compute").value = settings["chat-compute"] || "auto";
+  by("chat-route").value = settings["chat-route"] || "manual";
   renderChat();
 }
 
 function renderChat() {
   const list = threads.map((thread, index) => {
-    const button = element("button", thread.messages[0]?.content.slice(0, 64) || "New conversation");
+    const button = element("button", thread.title || thread.messages[0]?.content.slice(0, 64) || "New conversation");
     button.type = "button";
     button.disabled = sending;
     button.setAttribute("aria-current", String(index === activeThread));
@@ -196,39 +345,156 @@ function renderChat() {
   }));
   history.scrollTop = history.scrollHeight;
   by("new-conversation").disabled = sending;
-  by("chat-model").disabled = sending;
-  by("send").querySelector("button").disabled = sending || !by("chat-model").value;
+  by("chat-model").disabled = sending || by("chat-route").value !== "manual";
+  by("chat-route").disabled = sending;
+  by("send").querySelector('button[type="submit"]').disabled = sending || !modelState?.models.length;
+  by("chat-stop").disabled = !sending;
+  for (const id of ["chat-transcript", "chat-branch", "chat-delete"]) by(id).disabled = sending || activeThread === undefined;
+}
+
+const optionFields = {"chat-context-size": "num_ctx", "chat-temperature": "temperature",
+  "chat-reply-tokens": "num_predict", "chat-seed": "seed"};
+function savedChatSettings() {
+  const fields = [...Object.keys(optionFields), "chat-instructions", "chat-compute", "chat-route"];
+  return Object.fromEntries(fields.map(id => [id, by(id).value]));
+}
+function chatPreference() {
+  try { return localStorage.getItem(chatDefaults) || ""; } catch { return ""; }
+}
+function chooseModel(prompt) {
+  const routing = by("chat-route").value;
+  const available = [...(modelState?.models || [])].sort((a, b) => a.size - b.size);
+  if (routing === "manual") return by("chat-model").value;
+  return (routing === "deep" || (routing === "auto" && prompt.length > 1600) ? available.at(-1) : available[0])?.name;
 }
 
 by("new-conversation").onclick = () => openChat(undefined);
 by("chat-model").onchange = renderChat;
+by("chat-route").onchange = renderChat;
+by("chat-stop").onclick = async () => {
+  if (!runningChat) return;
+  try { await api("/api/model-stop", runningChat); by("chat-notice").textContent = "Stopping…"; }
+  catch (error) { by("chat-notice").textContent = error.message; }
+};
+by("chat-refresh").onclick = () => models().catch(error => { by("chat-notice").textContent = error.message; });
+for (const [id, change] of [["chat-smaller", -1], ["chat-larger", 1]]) {
+  by(id).onclick = () => {
+    const history = by("history");
+    const size = parseFloat(getComputedStyle(history).fontSize);
+    history.style.fontSize = `${Math.min(26, Math.max(12, size + change))}px`;
+  };
+}
+by("chat-global").onclick = () => {
+  by("chat-global-instructions").value = chatPreference();
+  by("chat-preferences").showModal();
+};
+by("chat-save-global").onclick = () => {
+  try { localStorage.setItem(chatDefaults, by("chat-global-instructions").value); }
+  catch { by("chat-notice").textContent = "This browser could not save preferences."; }
+};
+by("chat-delete").onclick = () => {
+  if (!window.confirm("Delete this conversation from this browser?")) return;
+  threads.splice(activeThread, 1);
+  saveChats();
+  openChat(threads.length ? threads.length - 1 : undefined);
+};
+by("chat-transcript").onclick = () => {
+  const thread = threads[activeThread];
+  const lines = thread.messages.map(item => `## ${item.role === "user" ? "You" : "Model"}\n\n${item.content}`);
+  const blob = new Blob([lines.join("\n\n")], {type: "text/markdown;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "alien-chat.md";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+by("chat-branch").onclick = () => {
+  const thread = threads[activeThread];
+  by("chat-branch-title").value = "";
+  const fields = by("chat-branch-messages");
+  fields.replaceChildren(element("legend", "Messages to include"), ...thread.messages.map((item, index) => {
+    const label = element("label", "");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.value = String(index);
+    label.append(check, ` ${item.role === "user" ? "You" : "Model"} · ${item.content.slice(0, 160)}`);
+    return label;
+  }));
+  by("chat-branch-dialog").showModal();
+};
+by("chat-branch-dialog").onclose = () => {
+  if (by("chat-branch-dialog").returnValue !== "branch") return;
+  const old = threads[activeThread];
+  const selected = [...by("chat-branch-messages").querySelectorAll("input:checked")].map(input => Number(input.value));
+  threads.push({title: by("chat-branch-title").value, model: old.model, settings: old.settings,
+    messages: selected.map(index => old.messages[index])});
+  saveChats();
+  openChat(threads.length - 1);
+};
+by("chat-attach").onclick = () => by("chat-file").click();
+by("chat-file").onchange = async () => {
+  const file = by("chat-file").files[0];
+  if (!file) return;
+  if (file.size > 20_000) {
+    by("chat-notice").textContent = "Choose a text file under 20 KB.";
+    return;
+  }
+  const contents = await file.text();
+  if (contents.includes("\0")) { by("chat-notice").textContent = "Choose a plain-text attachment."; return; }
+  attachment = `Attachment: ${file.name}\n${contents}`;
+  by("attachment-label").textContent = file.name;
+};
+by("message").onkeydown = event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!sending) by("send").requestSubmit();
+  }
+};
 by("send").onsubmit = async event => {
   event.preventDefault();
+  if (sending) return;
   const chatNotice = by("chat-notice");
   const prompt = by("message").value;
-  const model = by("chat-model").value;
-  const conversation = [...(threads[activeThread]?.messages || []), {role: "user", content: prompt}];
-  const context = conversation.slice(-63);
+  const model = chooseModel(prompt);
+  if (!model) return;
+  const settings = savedChatSettings();
+  const options = Object.fromEntries(Object.entries(optionFields).filter(([id]) => settings[id] !== "")
+    .map(([id, name]) => [name, Number(settings[id])]));
+  const instructions = [chatPreference(), settings["chat-instructions"]].filter(Boolean).join("\n\n");
+  const message = {role: "user", content: [prompt, attachment].filter(Boolean).join("\n\n")};
+  const conversation = [...(threads[activeThread]?.messages || []), message];
+  const context = conversation.slice(-61);
+  const compute = settings["chat-compute"];
+  const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+  const payload = () => ({model, compute, request_id, options,
+    messages: instructions ? [{role: "system", content: instructions}, ...context] : context});
   const size = new TextEncoder();
-  while (context.length > 1 && size.encode(JSON.stringify({model, messages: context})).length > 8192) {
-    context.splice(0, 2);
+  while (context.length > 1 && size.encode(JSON.stringify(payload())).length > 48_000) {
+    context.shift();
   }
-  if (!context.length || size.encode(JSON.stringify({model, messages: context})).length > 8192) {
+  if (size.encode(JSON.stringify(payload())).length > 48_000) {
     chatNotice.textContent = "This message is too large. Shorten it and try again.";
     return;
   }
   sending = true;
+  runningChat = {model, request_id};
   renderChat();
   try {
     chatNotice.textContent = "Waiting for the local model…";
-    const result = await api("/api/model-chat", {model, messages: context});
+    const result = await api("/api/model-chat", payload());
+    if (result.stopped) { chatNotice.textContent = "Reply stopped."; return; }
     if (activeThread === undefined) activeThread = threads.length;
-    threads[activeThread] = {model, messages: [...conversation, {role: "assistant", content: result.message.content}]};
+    threads[activeThread] = {...threads[activeThread], model, settings,
+      messages: [...conversation, {role: "assistant", content: result.message.content}]};
     by("message").value = "";
+    by("chat-file").value = "";
+    by("attachment-label").textContent = "";
+    attachment = null;
     chatNotice.textContent = "";
     saveChats();
   } catch (error) { chatNotice.textContent = error.message; }
-  finally { sending = false; renderChat(); }
+  finally { sending = false; runningChat = null; renderChat(); }
 };
 
 by(page).hidden = false;
@@ -238,13 +504,26 @@ if (page === "chat") {
     const saved = JSON.parse(localStorage.getItem(chatKey) || "[]");
     if (Array.isArray(saved)) threads = saved;
   } catch {}
-  activeThread = threads.length ? threads.length - 1 : undefined;
-  renderChat();
+  openChat(threads.length ? threads.length - 1 : undefined);
 }
 const refresh = {status, results: reports, models, chat: models}[page];
 refresh().catch(error => { notice.textContent = error.message; });
+if (page === "models") downloadStatus();
 if (page === "status") {
-  by("refresh-status").onclick = () => status().catch(error => { notice.textContent = error.message; });
+  by("refresh-status").onclick = () => {
+    historyUpdated = 0;
+    status().catch(error => { notice.textContent = error.message; });
+  };
+  by("history-window").onchange = () => loadHistory().catch(error => { notice.textContent = error.message; });
+  by("history-reading").onchange = drawTemperatures;
+  for (const [id, change] of [["status-smaller", -1], ["status-larger", 1]]) {
+    by(id).onclick = () => {
+      const root = document.documentElement;
+      const size = parseFloat(getComputedStyle(root).fontSize);
+      root.style.fontSize = `${Math.min(24, Math.max(13, size + change))}px`;
+      drawTemperatures();
+    };
+  }
   window.addEventListener("resize", drawTemperatures);
   setInterval(() => status().catch(() => {}), 10000);
 }

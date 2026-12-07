@@ -33,3 +33,4 @@ Published the dashboard page and read-only route for standardized coding benchma
 - Added Windows status, saved benchmark results, model management, and local chat pages. Benchmark Control also supports manual CUDA settings and per-model presets. Model Manager saves local Ollama context, keep-alive, and generation options.
 - Added opt-in access for a private LAN address and subnet so users can reach the local pages from another device.
 - Reworked the portable pages around HAL's status dashboard, benchmark form and report table, model controls, and chat layout. The dashboard shows local hardware readings and chat history stays in the browser.
+- Added public catalog search and reviewed local Ollama downloads, advanced local chat settings and transcript controls, retained hardware history, report comparisons, and a scheduled benchmark queue. Added JSON settings import and replay previews, and support for paired CUDA and Vulkan sweeps on the same monitored NVIDIA GPU.

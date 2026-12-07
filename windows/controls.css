@@ -39,6 +39,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #status > section { margin: 2rem 0; }
 #results > section { margin: 2rem 0; }
 #gpu-history { height: 220px; }
+.throughput-row { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(8rem, 2fr) auto;
+  gap: 1rem; align-items: center; margin-block: .7rem; }
+.throughput-row span { overflow-wrap: anywhere; }
+.throughput-row meter { width: 100%; height: 22px; }
+.throughput-row meter::-webkit-meter-optimum-value { background: #65dcc0; }
+[data-page="models"] .control-panel ul button { margin: .2rem .4rem; }
 body[data-page="chat"] main.local-view { max-width: none; padding: 0; }
 .chat-page header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: 1rem 1.5rem; margin: 0; border-bottom: 1px solid #34493d; }
 .chat-page header h1 { font-size: 1.4rem; letter-spacing: normal; margin: 0; }
@@ -54,6 +60,15 @@ nav.conversation-list { display: grid; gap: .4rem; margin: 0 0 1rem; }
 .conversation-list button[aria-current="true"] { background: #294535; border-color: #6ca181; }
 .chat-content { display: flex; flex-direction: column; min-width: 0; height: calc(100dvh - 65px); }
 .chat-context { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .8rem 1.5rem; border-bottom: 1px solid #34493d; }
+.chat-advanced { padding: .6rem 1.5rem; border-bottom: 1px solid #34493d; }
+.chat-advanced .grid { margin-top: .75rem; }
+.chat-page input { background: #1b2925; border-color: #52685d; }
+.chat-page dialog { width: min(36rem, 92vw); max-height: 85dvh; color: inherit; background: #1b2925;
+  border: 1px solid #52685d; border-radius: 12px; }
+.chat-page dialog label { font-size: 1rem; }
+.chat-page dialog fieldset { margin: 12px 0; }
+.chat-page dialog fieldset label { display: block; margin: 6px 0; }
+#attachment-label { margin: 0 1.5rem; }
 #history { flex: 1; min-height: 0; overflow: auto; padding: .8rem 1.5rem; }
 .chat-message { border: 1px solid #34493d; background: #1b2925; border-radius: 10px; padding: .75rem; margin: .75rem 0; }
 .chat-message[data-role="user"] { background: #21352b; }
@@ -66,4 +81,6 @@ nav.conversation-list { display: grid; gap: .4rem; margin: 0 0 1rem; }
   .chat-layout { grid-template-columns: 1fr; }
   .chat-layout aside { border-right: 0; border-bottom: 1px solid #34493d; }
   .chat-content { height: min(75dvh, 45rem); }
+  .throughput-row { grid-template-columns: 1fr auto; gap: .3rem .6rem; }
+  .throughput-row span { grid-column: 1 / -1; }
 }

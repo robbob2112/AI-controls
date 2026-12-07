@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Engine,
+    [string]$VulkanEngine,
     [switch]$GetEngine,
     [switch]$StartOllama,
     [ValidateSet('auto','cuda','vulkan')][string]$Backend = 'auto',
@@ -69,4 +70,5 @@ if ($LhmSensor) { $options += @('--lhm-sensor', $LhmSensor) }
 if ($TemperatureFile) { $options += @('--temperature-file', $TemperatureFile) }
 if ($LanAddress) { $options += @('--lan-address', $LanAddress) }
 if ($LanSubnet) { $options += @('--lan-subnet', $LanSubnet) }
+if ($VulkanEngine) { $options += @('--vulkan-engine', $VulkanEngine) }
 & py -3 (Join-Path $PSScriptRoot 'benchmark_control.py') @options

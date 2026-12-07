@@ -24,11 +24,20 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 def gpu_status(index):
     data = subprocess.check_output([
         "nvidia-smi", "--id", str(index),
-        "--query-gpu=name,temperature.gpu,memory.total", "--format=csv,noheader,nounits",
+        "--query-gpu=name,temperature.gpu,memory.total,memory.used,utilization.gpu,power.draw,fan.speed",
+        "--format=csv,noheader,nounits",
     ], text=True, timeout=10, creationflags=NO_WINDOW)
-    name, temperature, memory = next(csv.reader(data.splitlines()))
-    return {"gpu": name.strip(), "temperature": int(temperature),
-            "gpu_memory_bytes": int(memory) * 1024**2}
+    name, temperature, memory, used, load, watts, fan = next(csv.reader(data.splitlines()))
+
+    def number(value):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+
+    return {"gpu": name.strip(), "temperature": number(temperature),
+            "gpu_memory_bytes": int(memory) * 1024**2, "gpu_used_bytes": int(used) * 1024**2,
+            "gpu_load_percent": number(load), "gpu_watts": number(watts), "gpu_fan_percent": number(fan)}
 
 
 def devices(engine):
@@ -61,7 +70,7 @@ class ThermalMonitor:
         if self.stop is not None and self.stop.is_set():
             raise RuntimeError("CUDA benchmark stopped")
         current = self.sensor()
-        if not 0 < current < 150:
+        if current is None or not 0 < current < 150:
             raise ValueError("GPU temperature sensor returned an invalid value")
         self.peak = max(self.peak, current)
         return current

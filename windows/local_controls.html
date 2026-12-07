@@ -19,7 +19,9 @@
     <header class="dashboard-heading">
       <div><p class="eyebrow">DEVELOPMENT SERVER · <span id="device-host"></span></p><h1 class="host-title">Status</h1>
         <p>Your applications, consoles, and hardware history.</p></div>
-      <span id="health" role="status">Loading sensors…</span>
+      <div class="controls"><button id="status-smaller" type="button" aria-label="Decrease text size">A−</button>
+        <button id="status-larger" type="button" aria-label="Increase text size">A+</button>
+        <span id="health" role="status">Loading sensors…</span></div>
     </header>
     <nav class="status-shortcuts" aria-label="Applications and consoles">
       <a href="/llama/"><strong>AI Chat</strong><span>Models and conversations ↗</span></a>
@@ -29,9 +31,17 @@
     </nav>
     <section><h2>Local AI progress</h2><p id="local-ai-status" role="status"></p></section>
     <section aria-label="Hardware history">
-      <div class="toolbar"><div><h2>Hardware history</h2><p>Live readings since opening this page</p></div>
-        <div class="controls"><button id="refresh-status" type="button">Refresh</button></div></div>
-      <article><h3>GPU temperatures · °C</h3><canvas id="gpu-history" role="img" aria-label="GPU temperature over time"></canvas>
+      <div class="toolbar"><div><h2>Hardware history</h2><p>Minute samples · retained for seven days</p></div>
+        <div class="controls">
+          <label>Window <select id="history-window"><option value="1">Last hour</option><option value="6">Last 6 hours</option>
+            <option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select></label>
+          <label>Reading <select id="history-reading"><option value="temperature">GPU temperatures · °C</option>
+            <option value="gpu_load_percent">GPU load · %</option><option value="gpu_watts">GPU power · W</option>
+            <option value="gpu_fan_percent">GPU fan · %</option><option value="gpu_used_bytes">GPU memory · GiB</option>
+            <option value="cpu_load">CPU usage · %</option><option value="ram_percent">Memory usage · %</option></select></label>
+          <button id="refresh-status" type="button">Refresh</button>
+        </div></div>
+      <article><h3 id="reading-title">GPU temperatures · °C</h3><canvas id="gpu-history" role="img" aria-label="Hardware reading over time"></canvas>
         <p id="temperature-note"></p></article>
     </section>
     <section><h2>Hardware inventory</h2><dl id="hardware"></dl></section>
@@ -39,14 +49,33 @@
   <section id="results" hidden>
     <header class="dashboard-heading"><div><p class="eyebrow">LIVE MODEL TESTING</p><h1>AI benchmarks</h1>
       <p>Test history and software versions</p></div></header>
+    <section><h2>Test history and software versions</h2><ul id="engine-history"></ul></section>
+    <section><h2>One request at a time</h2><p>Generation tokens per second in saved NormieBench runs.</p>
+      <div id="throughput-bars" class="benchmarkBars"></div></section>
     <section id="normiebench-reports"><h2>NormieBench reports</h2>
       <p><a href="/llama/benchmark-control#normiebench">Choose a model or start a local run</a></p>
-      <div class="table"><table><thead><tr><th>Report</th><th>Backend</th><th>Score</th><th>Time</th><th>Build</th></tr></thead>
+      <div class="table"><table><thead><tr><th>Report</th><th>Backend</th><th>Score</th><th>Time</th><th>Generation</th><th>Build</th></tr></thead>
         <tbody id="reports"></tbody></table></div><pre id="report-detail" hidden></pre>
     </section>
   </section>
   <section id="models" hidden>
     <h1>Model Control</h1>
+    <section class="control-panel"><h2>Find models</h2>
+      <form id="catalog-search" class="actions">
+        <label>Source <select id="catalog-source"><option value="ollama">Ollama catalog</option>
+          <option value="hf">Hugging Face GGUF</option><option value="modelscope">ModelScope GGUF</option>
+          <option value="github">GitHub release GGUF</option></select></label>
+        <label>Search <input id="catalog-query" maxlength="100" placeholder="e.g. Qwen or Gemma"></label>
+        <button type="submit">Search</button>
+      </form>
+      <button id="catalog-back" type="button" hidden>Back to search results</button>
+      <details id="catalog-card" hidden><summary>Publisher description</summary><div id="catalog-description"></div></details>
+      <p id="catalog-status" role="status"></p><ul id="catalog-results"></ul>
+    </section>
+    <section class="control-panel"><h2>Review selected models</h2>
+      <ul id="catalog-selection"></ul><button id="catalog-install" class="primary" type="button" disabled>Download and register</button>
+      <p id="catalog-progress" role="status"></p>
+    </section>
     <section class="control-panel"><h2>Installed models</h2><ul id="installed-models"></ul>
       <label for="model">Model to configure</label><select id="model"></select><p id="resident" class="muted"></p>
     </section>
@@ -60,7 +89,13 @@
     </section>
   </section>
   <section id="chat" hidden class="chat-page">
-    <header><h1 id="chat-title">AI Chat</h1><span id="chat-sync" role="status">Connecting to local Ollama…</span></header>
+    <header><h1 id="chat-title">AI Chat</h1><div class="actions">
+      <span id="chat-sync" role="status">Connecting to local Ollama…</span>
+      <button id="chat-smaller" type="button" aria-label="Decrease text size">A−</button>
+      <button id="chat-larger" type="button" aria-label="Increase text size">A+</button>
+      <button id="chat-refresh" type="button">Refresh</button>
+      <button id="chat-global" type="button">Global preferences</button>
+    </div></header>
     <div class="chat-layout"><aside>
       <button id="new-conversation" type="button">+ New conversation</button>
       <nav class="conversation-list" id="conversations" aria-label="Conversations"></nav>
@@ -68,11 +103,40 @@
       <p><a href="/status">Server status</a> · <a href="/llama/model-control">Model Control</a> ·
         <a href="/llama/benchmark-control">Benchmark Control</a></p>
     </aside><div class="chat-content">
-      <div class="chat-context"><label for="chat-model">Model</label> <select id="chat-model"></select></div>
+      <div class="chat-context">
+        <label>Answer mode <select id="chat-route"><option value="manual">Manual · selected model</option>
+          <option value="auto">Auto · choose by prompt size</option><option value="quick">Quick · smallest model</option>
+          <option value="deep">Deep · largest model</option></select></label>
+        <label>Manual model <select id="chat-model"></select></label>
+        <label>Compute <select id="chat-compute"><option value="auto">Auto · Ollama-managed</option>
+          <option value="cpu">CPU only</option></select></label>
+        <button id="chat-transcript" type="button">Download transcript</button>
+        <button id="chat-branch" type="button">Branch topic…</button>
+        <button id="chat-stop" type="button" disabled>Stop</button>
+        <button id="chat-delete" type="button">Delete conversation</button>
+      </div>
+      <details class="chat-advanced"><summary>Advanced generation settings</summary><div class="grid">
+        <label>Context tokens <input id="chat-context-size" type="number" min="512" max="65536" placeholder="Model preset"></label>
+        <label>Temperature <input id="chat-temperature" type="number" min="0" max="2" step="0.05" placeholder="Model default"></label>
+        <label>Maximum reply tokens <input id="chat-reply-tokens" type="number" min="1" max="8192" placeholder="Model preset"></label>
+        <label>Seed <input id="chat-seed" type="number" min="0" max="2147483647" placeholder="Model default"></label>
+      </div><label>Conversation instructions <textarea id="chat-instructions" maxlength="4000" rows="2"></textarea></label></details>
       <div id="history" aria-live="polite"></div>
       <p id="chat-notice" role="status"></p>
-      <form id="send"><textarea id="message" aria-label="Message" placeholder="Message…" required maxlength="4000"></textarea><button>Send</button></form>
+      <p id="attachment-label" class="muted"></p>
+      <form id="send"><input id="chat-file" type="file" accept="text/*,.json,.py,.js,.ps1,.cs,.log" hidden>
+        <button id="chat-attach" type="button">Attach file</button>
+        <textarea id="message" aria-label="Message" placeholder="Message…" required maxlength="12000"></textarea><button type="submit">Send</button></form>
     </div></div>
+    <dialog id="chat-preferences"><form method="dialog"><h2>Global preferences</h2>
+      <label>Assistant instructions for all chats <textarea id="chat-global-instructions" rows="6" maxlength="4000"></textarea></label>
+      <button id="chat-save-global" value="save">Save instructions</button><button value="cancel">Cancel</button>
+    </form></dialog>
+    <dialog id="chat-branch-dialog"><form method="dialog"><h2>Branch topic</h2>
+      <label>New conversation name <input id="chat-branch-title" maxlength="100" required></label>
+      <fieldset id="chat-branch-messages"><legend>Messages to include</legend></fieldset>
+      <button id="chat-create-branch" value="branch">Create branch</button><button value="cancel" formnovalidate>Cancel</button>
+    </form></dialog>
   </section>
   <p id="notice" role="status"></p>
 </main>

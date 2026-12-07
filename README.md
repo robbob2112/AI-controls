@@ -14,7 +14,8 @@ The portable entry point serves the same Status, Benchmark Control, Results, Mod
 pages on both platforms. It supports CUDA and Vulkan engine binaries, GPU temperature monitoring,
 manual benchmark settings, and per-model optimization presets. Model Manager and AI Chat use a local Ollama instance.
 The portable pages follow the gateway's layout and surface the local machine's hardware and enabled features.
-The status chart shows readings collected while the page is open. Chat conversations are saved in the browser.
+The status dashboard retains seven days of minute samples from supported temperature, utilization, power, and
+memory sensors. Chat conversations and instructions are saved in the browser.
 Linux BMC cooling and the authenticated multi-host gateway are configured separately.
 
 On Windows, install Python 3.12 or later with its `py` launcher, your GPU driver, and optionally Ollama.
@@ -39,7 +40,20 @@ bash windows/start-ai-controls.sh --models-dir /path/to/models --reports ./bench
 Open [Benchmark Control](http://127.0.0.1:8765/) and choose defaults, manual settings, or **Optimize settings**.
 **Status** shows hardware and temperature. **Results** lists saved reports with JSON downloads.
 With Ollama on `127.0.0.1:11434`, **Model Manager** loads and unloads installed models and saves their
-context, keep-alive, and generation settings. **AI Chat** uses the same local settings.
+context, keep-alive, and generation settings. It lists local GGUFs separately and can search Ollama, Hugging Face,
+ModelScope, and GitHub. Opening the page does not contact model publishers. Search and download requests
+contact the selected catalog only when you initiate them. Review the model variant before downloading.
+
+**AI Chat** supports manual and size-based model selection, generation overrides, CPU-only mode, local
+instructions, text attachments, transcript downloads, and branching with selected messages. Local chat
+does not request external catalogs or search services during inference.
+
+**Benchmark Control** previews the workloads and settings before queueing a test. It accepts benchmark JSON
+as a source of supported settings and lists fields it could not apply. Queue entries can start later, be
+reordered or removed, and cool the GPU toward its starting temperature. Results can be reopened for replay
+using the currently installed engine. If a reviewed Vulkan build exposes the same NVIDIA card as CUDA,
+pass its `llama-bench.exe` with `-VulkanEngine` to select either backend or queue both optimization sweeps
+sequentially. On Linux the equivalent option is `--vulkan-engine`.
 
 For NVIDIA CUDA, the installed driver supplies `nvidia-smi`. For Vulkan on Windows, run the open-source
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and use the `Identifier`
@@ -62,7 +76,8 @@ separate lookup table and model-specific server flags need a compatible inferenc
 To allow LAN access, pass the host's private IPv4 address and the local subnet using `-LanAddress` and
 `-LanSubnet` on Windows or `--lan-address` and `--lan-subnet` on Linux. Open the chosen TCP port in
 the host firewall for that subnet on the private interface. Clients use the host's numeric LAN address.
-Authorized LAN devices can control benchmarks and models over HTTP, so use this option on trusted networks.
+LAN devices on the allowed subnet can control benchmarks and models over HTTP, including model downloads
+and removals. Enable this option on a trusted network.
 
 ## Linux dependencies
 

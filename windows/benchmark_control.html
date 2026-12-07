@@ -23,6 +23,13 @@
       <label>GPU<select id="gpu" aria-label="GPU"></select></label>
       <label>Backend<select id="backend" aria-label="Backend"></select></label>
       <label>Test suite<select id="suite"><option>NormieBench</option></select></label>
+      <label>Queue placement <select id="placement"><option value="now">Next available</option>
+        <option value="start">Start of queue</option><option value="end">End of queue</option></select></label>
+      <label>Earliest start <input id="earliest" type="datetime-local"></label>
+      <label>Cooldown <select id="cooldown"><option value="0">None beyond thermal protection</option>
+        <option value="10">Toward starting temperature · up to 10 min</option>
+        <option value="20">Toward starting temperature · up to 20 min</option>
+        <option value="30">Toward starting temperature · up to 30 min</option></select></label>
     </div>
     <details open>
       <summary>Advanced backend settings</summary>
@@ -40,15 +47,23 @@
           <button id="reference" type="button" disabled>Use reference values</button></div>
       </form>
     </details>
-    <p><button id="optimize" type="button" disabled>Optimize settings</button></p>
+    <label for="benchmark-json">Load benchmark JSON</label>
+    <input id="benchmark-json" type="file" accept=".json,application/json">
+    <p id="benchmark-import" role="status"></p>
+    <p><button id="optimize" type="button" disabled>Optimize settings</button>
+      <button id="optimize-all" type="button" hidden>Optimize all installed backends</button></p>
     <details id="preview" hidden>
-      <summary>GPU sweep settings</summary>
-      <p>Tests batches from 128 through 2048 with f16, q8_0, or q4_0 KV cache. The three fastest configurations are measured three times, with GPU temperature monitored during each trial.</p>
-      <button id="confirm" type="button" disabled>Start GPU sweep</button>
+      <summary>Review benchmark plan</summary>
+      <pre id="plan"></pre>
+      <button id="confirm" class="primary" type="button" disabled>Approve and queue</button>
     </details>
     <p><button class="primary" id="run" type="button" disabled>Run NormieBench</button></p>
   </section>
-  <section class="control-panel"><h2>Running tests</h2><p id="run-state" class="muted"></p></section>
+  <section class="control-panel"><h2>Running tests</h2><p id="run-state" class="muted"></p>
+    <button id="stop-test" type="button" hidden>Stop test</button></section>
+  <section class="control-panel"><h2>Pending queue</h2><p id="queue-empty">No pending tests.</p>
+    <div class="table"><table id="queue-table" hidden><thead><tr><th>Test</th><th>Earliest start</th><th>Move</th></tr></thead>
+      <tbody id="queue-rows"></tbody></table></div></section>
   <section class="control-panel" id="results" hidden>
     <h2>Local report</h2><pre id="result"></pre><a id="result-link" href="/results">Open JSON report</a>
     <button id="save" type="button" hidden>Save settings for this model</button>

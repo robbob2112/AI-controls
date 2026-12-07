@@ -9,6 +9,7 @@ import re
 import shutil
 import socket
 import subprocess
+from threading import Event, Lock
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -20,6 +21,10 @@ BENCHMARK_FIELDS = {"batch": (128, 4096, "-b"), "microbatch": (32, 2048, "-ub"),
                     "threads": (1, 128, "-t"), "offload": (1, 999, "-ngl")}
 LOAD_FIELDS = {"context": (512, 65536), "keep_alive": (0, 120), "max_tokens": (1, 8192)}
 LOCAL_OLLAMA = build_opener(ProxyHandler({}))
+CHAT_JOBS = {}
+CHAT_LOCK = Lock()
+CHAT_OPTIONS = {"num_ctx": (512, 65536), "num_predict": (1, 8192),
+                "temperature": (0, 2), "seed": (0, 2147483647)}
 
 
 def benchmark_flags(settings):
@@ -43,12 +48,16 @@ def benchmark_flags(settings):
     return flags + [f"-ctk={kv}", f"-ctv={kv}", f"-fa={flash}"]
 
 
-def ollama(path, body=None, timeout=5):
-    request = Request(f"http://127.0.0.1:11434/api/{path}",
+def ollama_open(port, path, body=None, timeout=5, method=None):
+    request = Request(f"http://127.0.0.1:{port}{path}",
                       data=json.dumps(body).encode() if body is not None else None,
-                      headers={"Content-Type": "application/json"})
+                      headers={"Content-Type": "application/json"}, method=method)
+    return LOCAL_OLLAMA.open(request, timeout=timeout)
+
+
+def ollama(path, body=None, timeout=5):
     try:
-        with LOCAL_OLLAMA.open(request, timeout=timeout) as response:
+        with ollama_open(11434, f"/api/{path}", body, timeout=timeout) as response:
             return json.loads(response.read(4 * 1024 * 1024))
     except HTTPError as error:
         try:
@@ -73,7 +82,17 @@ def load_settings(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def model_action(action, model, data, settings_path):
+def model_action(action, model, data, settings_path, client):
+    request_id = data.get("request_id")
+    if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch("[a-f0-9]{32}", request_id)):
+        raise ValueError("Invalid chat request ID")
+    key = (client, request_id)
+    if action == "stop":
+        with CHAT_LOCK:
+            job = CHAT_JOBS.get(key)
+            if job:
+                job.set()
+        return {"stopping": job is not None}
     if not model or model not in {item["name"] for item in ollama("tags")["models"]}:
         raise ValueError("Select an installed Ollama model")
     presets = load_settings(settings_path)
@@ -98,11 +117,46 @@ def model_action(action, model, data, settings_path):
         return inventory()
     messages = data.get("messages")
     if (action != "chat" or not isinstance(messages, list) or not 1 <= len(messages) <= 64
-            or any(not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}
+            or any(not isinstance(item, dict) or item.get("role") not in {"user", "assistant", "system"}
                    or not isinstance(item.get("content"), str) for item in messages)):
         raise ValueError("Enter a local chat message")
     request["messages"] = [{"role": item["role"], "content": item["content"]} for item in messages]
-    return {"message": ollama("chat", request, timeout=240)["message"]}
+    options = data.get("options", {})
+    if (not isinstance(options, dict) or options.keys() - CHAT_OPTIONS.keys()
+            or any(type(value) not in ((int, float) if name == "temperature" else (int,))
+                   or not CHAT_OPTIONS[name][0] <= value <= CHAT_OPTIONS[name][1]
+                   for name, value in options.items())):
+        raise ValueError("A chat generation option is outside its supported range")
+    compute = data.get("compute", "auto")
+    if compute not in ("auto", "cpu"):
+        raise ValueError("Choose automatic or CPU-only inference")
+    request["options"].update(options)
+    if compute == "cpu":
+        request["options"]["num_gpu"] = 0
+    if request_id is None:
+        return {"message": ollama("chat", request, timeout=240)["message"]}
+    stop = Event()
+    with CHAT_LOCK:
+        if key in CHAT_JOBS:
+            raise ValueError("This chat request is already running")
+        CHAT_JOBS[key] = stop
+    request["stream"] = True
+    parts = []
+    try:
+        with ollama_open(11434, "/api/chat", request, timeout=240) as response:
+            for line in response:
+                item = json.loads(line)
+                if stop.is_set():
+                    return {"stopped": True}
+                if item.get("error"):
+                    raise ValueError(item["error"])
+                parts.append(item.get("message", {}).get("content", ""))
+                if item.get("done"):
+                    return {"message": {"role": "assistant", "content": "".join(parts)}}
+        raise ValueError("Local Ollama ended the reply before confirming completion")
+    finally:
+        with CHAT_LOCK:
+            CHAT_JOBS.pop(key, None)
 
 
 def report_path(folder, filename):
@@ -123,6 +177,8 @@ def results(folder):
             records.append({"file": path.name, "backend": report.get("backend", ""),
                             "time": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
                             "score": score.get("score"), "seconds": score.get("basket_seconds"),
+                            "generation_rate": score.get("generation_tokens_per_second"),
+                            "prompt_rate": score.get("prompt_tokens_per_second"),
                             "stable": score.get("stable"), "build": report.get("software", {}).get("build_commit") or report.get("engine"),
                             "flags": report.get("local_sweep", {}).get("flags", [])})
         except (OSError, ValueError, TypeError):
@@ -150,8 +206,14 @@ def libre_temperature(sensor):
 
 def status(folder, gpu):
     if os.name == "nt":
-        script = ('Get-CimInstance Win32_ComputerSystem | '
-                  'Select-Object Manufacturer,Model,TotalPhysicalMemory | ConvertTo-Json -Compress')
+        script = (
+            '$machine = Get-CimInstance Win32_ComputerSystem; $osInfo = Get-CimInstance Win32_OperatingSystem; '
+            '$processors = Get-CimInstance Win32_Processor; '
+            '[pscustomobject]@{Manufacturer=$machine.Manufacturer;Model=$machine.Model;'
+            'TotalPhysicalMemory=$machine.TotalPhysicalMemory;FreePhysicalMemory=1024*$osInfo.FreePhysicalMemory;'
+            'CPU=($processors.Name -join ", ");CPULoad=($processors | Measure-Object LoadPercentage -Average).Average}'
+            ' | ConvertTo-Json -Compress'
+        )
         computer = json.loads(subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                                                      text=True, timeout=12, creationflags=NO_WINDOW))
     else:
@@ -161,5 +223,6 @@ def status(folder, gpu):
 
         computer = {"Manufacturer": hardware_value("sys_vendor"), "Model": hardware_value("product_name"),
                     "TotalPhysicalMemory": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")}
+    disk = shutil.disk_usage(folder)
     return {"host": socket.gethostname(), "os": platform.platform(), "gpu": gpu, "computer": computer,
-            "disk_free": shutil.disk_usage(folder).free, "ollama": inventory()}
+            "disk_free": disk.free, "disk_total": disk.total, "ollama": inventory()}

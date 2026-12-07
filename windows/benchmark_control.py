@@ -2,6 +2,7 @@
 
 import argparse
 from dataclasses import dataclass, field
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -9,10 +10,14 @@ from pathlib import Path
 import socket
 from subprocess import SubprocessError
 import threading
+import time
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import cuda_benchmark
+from hardware_history import History
 import local_controls
+import model_catalog
 from local_models import installed
 
 
@@ -21,9 +26,11 @@ class Benchmarks:
     options: argparse.Namespace
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopping: threading.Event = field(default_factory=threading.Event)
+    shutdown: threading.Event = field(default_factory=threading.Event)
     current: dict = field(default_factory=lambda: {"status": "idle"})
     result: dict | None = None
     thread: threading.Thread | None = None
+    pending: list = field(default_factory=list)
 
     def __post_init__(self):
         devices = cuda_benchmark.devices(self.options.engine)
@@ -36,11 +43,24 @@ class Benchmarks:
             raise ValueError(f"{self.device} is unavailable in the supplied {prefix} engine")
         self.device_details = devices[self.device]
         self.backend = backend
+        self.engines = {backend: (self.options.engine, self.device, self.device_details)}
+        if self.options.vulkan_engine:
+            if backend != "cuda":
+                raise ValueError("A secondary Vulkan engine requires a primary CUDA engine")
+            engine = self.options.vulkan_engine.resolve(strict=True)
+            targets = [(name, detail) for name, detail in cuda_benchmark.devices(engine).items()
+                       if name.lower().startswith("vulkan") and detail["gpu"] == self.device_details["gpu"]]
+            if len(targets) != 1:
+                raise ValueError("The Vulkan engine must expose the same NVIDIA GPU as the primary CUDA engine")
+            target, details = targets[0]
+            self.engines["vulkan"] = (engine, target, details)
         self.options.reports.mkdir(parents=True, exist_ok=True)
+        self.history = History(self.options.reports)
+        records = local_controls.load_settings(self.options.reports / "benchmark-queue.json")
+        self.pending = records.get("pending", []) if isinstance(records, dict) else []
 
-    @property
-    def defaults_file(self):
-        return self.options.reports / f"windows-{self.backend}-model-defaults.json"
+    def defaults_file(self, backend=None):
+        return self.options.reports / f"windows-{backend or self.backend}-model-defaults.json"
 
     def temperature(self):
         if self.options.temperature_file:
@@ -51,10 +71,13 @@ class Benchmarks:
             return cuda_benchmark.gpu_status(self.options.gpu)["temperature"]
         raise ValueError("Configure a temperature sensor before running a Vulkan benchmark")
 
-    def gpu(self):
-        measured = dict(self.device_details)
+    def gpu(self, backend=None):
+        measured = dict(self.engines[backend or self.backend][2])
         if self.backend == "cuda":
-            measured.update(cuda_benchmark.gpu_status(self.options.gpu))
+            stats = cuda_benchmark.gpu_status(self.options.gpu)
+            if backend and backend != self.backend:
+                stats.pop("gpu_memory_bytes")
+            measured.update(stats)
             return measured
         try:
             measured["temperature"] = self.temperature()
@@ -62,10 +85,11 @@ class Benchmarks:
             measured["temperature"] = None
         return measured
 
-    def defaults(self):
-        if not self.defaults_file.exists():
+    def defaults(self, backend=None):
+        file = self.defaults_file(backend)
+        if not file.exists():
             return {}
-        return json.loads(self.defaults_file.read_text(encoding="utf-8"))
+        return json.loads(file.read_text(encoding="utf-8"))
 
     def inventory(self):
         return installed(self.options.models_dir)
@@ -77,63 +101,162 @@ class Benchmarks:
         with self.lock:
             return {"host": socket.gethostname(), "models": models, "device": self.device, "backend": self.backend,
                     "gpu": gpu, "threads": self.options.threads, "current": self.current.copy(), "result": self.result,
-                    "defaults": self.defaults()}
+                    "defaults": self.defaults(), "pending": list(self.pending),
+                    "engines": {name: {"device": device, "gpu": detail["gpu"], "defaults": self.defaults(name)}
+                                for name, (_, device, detail) in self.engines.items()},
+                    "workloads": cuda_benchmark.PROFILE["diagnostics"] + cuda_benchmark.PROFILE["workloads"],
+                    "repetitions": cuda_benchmark.PROFILE["repetitions"]}
 
-    def start(self, model, optimize, settings=None):
+    def monitor_host(self):
+        while not self.shutdown.is_set():
+            try:
+                self.history.record(local_controls.status(self.options.reports, self.gpu()))
+            except (OSError, ValueError, SubprocessError):
+                pass
+            self.shutdown.wait(60)
+
+    def start(self, model, optimize, settings=None, *, placement="now", earliest="", cooldown=0, backend=None):
         if type(optimize) is not bool:
             raise ValueError("Choose benchmark or optimization sweep")
         path = self.inventory().get(model)
         if not path:
             raise ValueError("Select an installed GGUF model")
+        if placement not in ("now", "start", "end"):
+            raise ValueError("Choose a supported queue placement")
+        if type(cooldown) is not int or not 0 <= cooldown <= 30:
+            raise ValueError("Cooldown must be 0 to 30 minutes")
+        if backend is not None and (not isinstance(backend, str) or
+                                    (backend not in self.engines and not (backend == "all" and optimize))):
+            raise ValueError("Choose an installed backend")
+        targets = list(self.engines) if backend == "all" else [backend or self.backend]
+        if not isinstance(earliest, str):
+            raise ValueError("Choose a valid start time")
+        scheduled = datetime.fromisoformat(earliest).timestamp() if earliest else 0
         self.temperature()
         with self.lock:
-            if self.current["status"] == "running":
-                raise ValueError("A benchmark is already running")
-            flags = self.defaults().get(model, []) if settings is None else local_controls.benchmark_flags(settings)
-            self.current = {"status": "running", "model": model, "message": "Preparing the local engine"}
-            self.result = None
-            self.thread = threading.Thread(target=self.benchmark, args=(path, optimize, flags), daemon=True)
-            self.thread.start()
-        return {"started": True}
+            if len(self.pending) + len(targets) > 50:
+                raise ValueError("The benchmark queue already has 50 tests")
+            jobs = [{"id": uuid4().hex, "model": model, "label": path.name, "backend": target, "optimize": optimize,
+                     "flags": self.defaults(target).get(model, []) if settings is None else local_controls.benchmark_flags(settings),
+                     "earliest": scheduled, "cooldown": cooldown} for target in targets]
+            pending = self.pending + jobs if placement == "end" else jobs + self.pending
+            self.write_queue(pending)
+        return {"started": True, "queued": True, "id": jobs[0]["id"], "jobs": len(jobs)}
 
-    def benchmark(self, path, optimize, flags):
+    def write_queue(self, pending):
+        cuda_benchmark.save(self.options.reports, {"pending": pending}, "benchmark-queue.json")
+        self.pending = pending
+
+    def schedule(self):
+        while not self.shutdown.wait(1):
+            with self.lock:
+                if self.thread and self.thread.is_alive():
+                    continue
+                job = next((entry for entry in self.pending if entry["earliest"] <= time.time()), None)
+                if not job:
+                    continue
+                self.write_queue([entry for entry in self.pending if entry["id"] != job["id"]])
+                self.stopping.clear()
+                self.current = {"status": "running", "model": job["model"], "id": job["id"],
+                                "backend": job.get("backend", self.backend), "message": "Preparing the local engine",
+                                "started": time.time()}
+                self.result = None
+                self.thread = threading.Thread(target=self.benchmark, args=(job,), daemon=True)
+                self.thread.start()
+
+    def change_queue(self, identifier, action):
+        with self.lock:
+            if action == "stop" and self.current.get("id") == identifier and self.current["status"] == "running":
+                self.stopping.set()
+                return {"updated": True}
+            pending = list(self.pending)
+            index = next((i for i, entry in enumerate(pending) if entry["id"] == identifier), None)
+            if index is None:
+                raise ValueError("The test is no longer pending")
+            if action == "remove":
+                pending.pop(index)
+            elif action in ("up", "down"):
+                other = index + (-1 if action == "up" else 1)
+                if 0 <= other < len(pending):
+                    pending[index], pending[other] = pending[other], pending[index]
+            else:
+                raise ValueError("Choose a supported queue action")
+            self.write_queue(pending)
+            return {"updated": True}
+
+    def benchmark(self, job):
         def progress(message):
             with self.lock:
                 self.current["message"] = message
 
         options = self.options
         try:
+            path = self.inventory().get(job["model"])
+            if not path:
+                raise ValueError("The queued model is no longer installed")
+            backend = job.get("backend", self.backend)
+            engine, device, _ = self.engines[backend]
+            initial = self.temperature()
             monitor = cuda_benchmark.ThermalMonitor(options.gpu, options.stop_temp, options.resume_temp,
                                                     self.stopping, self.temperature)
-            report = cuda_benchmark.run(options.engine, path, self.device, options.gpu, options.threads,
-                                        monitor, progress, optimize=optimize, saved_flags=flags, hardware=self.gpu())
+            report = cuda_benchmark.run(engine, path, device, options.gpu, options.threads,
+                                        monitor, progress, optimize=job["optimize"],
+                                        saved_flags=job["flags"], hardware=self.gpu(backend))
+            report["local_job"] = {key: job[key] for key in ("label", "optimize", "flags", "cooldown")}
             saved = cuda_benchmark.save(options.reports, report)
             with self.lock:
-                self.current.update(status="complete", message="Report saved locally")
                 self.result = {"report": saved.name, "scores": report["scores"],
-                               "sweep": report["local_sweep"], "optimized": optimize}
+                               "sweep": report["local_sweep"], "optimized": job["optimize"], "backend": backend}
+            if job["cooldown"]:
+                deadline = time.monotonic() + 60 * job["cooldown"]
+                while (time.monotonic() < deadline and not self.stopping.is_set()
+                       and self.temperature() > initial):
+                    progress(f"Cooling GPU toward its starting temperature of {initial} °C")
+                    self.stopping.wait(5)
+            with self.lock:
+                self.current.update(status="complete", message="Report saved locally")
         except (OSError, ValueError, RuntimeError, SubprocessError, KeyError, TypeError) as error:
             with self.lock:
-                self.current.update(status="failed", message=str(error))
+                self.current.update(status="stopped" if self.stopping.is_set() else "failed", message=str(error))
 
     def save_settings(self, model):
         with self.lock:
             if (model != self.current.get("model") or not self.result or not self.result["optimized"]):
                 raise ValueError("Complete an optimization sweep for this model first")
-            entries = self.defaults()
+            backend = self.result["backend"]
+            entries = self.defaults(backend)
             entries[model] = self.result["sweep"]["flags"]
-            cuda_benchmark.save(self.options.reports, entries, self.defaults_file.name)
+            cuda_benchmark.save(self.options.reports, entries, self.defaults_file(backend).name)
         return {"saved": True}
 
-    def save_manual_settings(self, model, settings):
+    def save_manual_settings(self, model, settings, backend=None):
         if model not in self.inventory():
             raise ValueError("Select an installed GGUF model")
         flags = local_controls.benchmark_flags(settings)
+        if backend is not None and (not isinstance(backend, str) or backend not in self.engines):
+            raise ValueError("Choose an installed backend")
         with self.lock:
-            entries = self.defaults()
+            entries = self.defaults(backend)
             entries[model] = flags
-            cuda_benchmark.save(self.options.reports, entries, self.defaults_file.name)
+            cuda_benchmark.save(self.options.reports, entries, self.defaults_file(backend).name)
         return {"saved": True}
+
+    def save_report_settings(self, name):
+        path = local_controls.report_path(self.options.reports, name)
+        report = json.loads(path.read_text(encoding="utf-8-sig"))
+        backend = report.get("backend")
+        job = report.get("local_job", {})
+        if backend not in self.engines or not job.get("optimize") or report["scores"].get("stable") is not True:
+            raise ValueError("Choose a stable local optimization report for an installed backend")
+        choices = [model for model, weight in self.inventory().items() if weight.name == job.get("label")]
+        if len(choices) != 1:
+            raise ValueError("The report model is missing or its name is ambiguous")
+        flags = report["local_sweep"]["flags"]
+        values = dict(flag.split("=", 1) for flag in flags)
+        fields = {"-b": "batch", "-ub": "microbatch", "-t": "threads", "-ngl": "offload"}
+        settings = {fields[flag]: int(values[flag]) for flag in fields.keys() & values.keys()}
+        settings.update(kv=values.get("-ctk", "f16"), flash=values.get("-fa", "off"))
+        return self.save_manual_settings(choices[0], settings, backend)
 
 
 class Page(BaseHTTPRequestHandler):
@@ -163,7 +286,8 @@ class Page(BaseHTTPRequestHandler):
         if not self.allowed():
             self.reply(403, {"error": "Use an allowed AI Controls address"})
             return
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         routes = {"/status": "status", "/results": "results", "/models": "models", "/chat": "chat",
                   "/llama/benchmark-results": "results", "/llama/model-control": "models", "/llama/": "chat"}
         view = ("local_controls.html", "text/html; charset=utf-8")
@@ -179,6 +303,13 @@ class Page(BaseHTTPRequestHandler):
         if path == "/dashboard.css":
             css = Path(__file__).resolve().parents[1] / "dashboard" / "style.css"
             self.reply(200, css.read_bytes(), "text/css; charset=utf-8")
+            return
+        if path == "/api/history":
+            window = url.query.removeprefix("hours=")
+            if window not in {"1", "6", "24", "168"}:
+                self.reply(400, {"error": "Choose a supported history window"})
+                return
+            self.reply(200, {"samples": benchmarks.history.read(int(window))})
             return
         if path in assets:
             filename, media_type = assets[path]
@@ -196,8 +327,11 @@ class Page(BaseHTTPRequestHandler):
             return
         actions = {"/api/state": benchmarks.state,
                    "/api/status": lambda: local_controls.status(folder, benchmarks.gpu()),
+                   "/api/model-download": self.server.downloads.state,
                    "/api/results": lambda: local_controls.results(folder),
                    "/api/models": lambda: {**local_controls.inventory(),
+                       "local_files": sorted({path.name for name, path in benchmarks.inventory().items()
+                                              if not name.startswith("ollama:")}),
                        "settings": local_controls.load_settings(folder / "windows-model-load.json")}}
         if path not in actions:
             self.reply(404, {"error": "Route not found"})
@@ -213,21 +347,48 @@ class Page(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length <= 8192:
+            cap = 48_000 if self.path == "/api/model-chat" else 8192
+            if not 0 < length <= cap:
                 raise ValueError("Invalid request size")
             data = json.loads(self.rfile.read(length))
-            if not isinstance(data, dict) or not isinstance(data.get("model"), str):
-                raise ValueError("Select an installed model")
+            if not isinstance(data, dict):
+                raise ValueError("Provide a JSON object")
+            if self.path == "/api/model-search":
+                self.reply(200, model_catalog.search(data))
+                return
+            if self.path == "/api/model-card":
+                self.reply(200, model_catalog.card(data))
+                return
             benchmarks = self.server.benchmarks
-            if self.path == "/api/run":
-                result = benchmarks.start(data["model"], data.get("optimize", False), data.get("settings"))
+            if self.path == "/api/queue":
+                self.reply(200, benchmarks.change_queue(data.get("id"), data.get("action")))
+                return
+            if self.path == "/api/save-report":
+                self.reply(200, benchmarks.save_report_settings(data.get("report")))
+                return
+            if not isinstance(data.get("model"), str):
+                raise ValueError("Select an installed model")
+            if self.path == "/api/model-download":
+                result = self.server.downloads.start(data)
+            elif self.path == "/api/model-remove":
+                with benchmarks.lock:
+                    if benchmarks.current["status"] == "running" or self.server.downloads.state()["status"] in {
+                        "queued", "downloading", "registering",
+                    }:
+                        raise ValueError("Wait for the active benchmark or download to finish")
+                    result = model_catalog.remove(data["model"])
+            elif self.path == "/api/run":
+                result = benchmarks.start(data["model"], data.get("optimize", False), data.get("settings"),
+                                          placement=data.get("placement", "now"), earliest=data.get("earliest", ""),
+                                          cooldown=data.get("cooldown", 0), backend=data.get("backend"))
             elif self.path == "/api/save":
                 result = benchmarks.save_settings(data["model"])
             elif self.path == "/api/save-manual":
-                result = benchmarks.save_manual_settings(data["model"], data.get("settings"))
-            elif self.path in {"/api/model-preset", "/api/model-load", "/api/model-unload", "/api/model-chat"}:
+                result = benchmarks.save_manual_settings(data["model"], data.get("settings"), data.get("backend"))
+            elif self.path in {"/api/model-preset", "/api/model-load", "/api/model-unload", "/api/model-chat",
+                               "/api/model-stop"}:
                 result = local_controls.model_action(self.path.removeprefix("/api/model-"), data["model"], data,
-                    benchmarks.options.reports / "windows-model-load.json")
+                    benchmarks.options.reports / "windows-model-load.json", self.client_address[0])
             else:
                 self.reply(404, {"error": "Route not found"})
                 return
@@ -239,6 +400,7 @@ class Page(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", required=True, type=Path)
+    parser.add_argument("--vulkan-engine", type=Path, help="Optional Vulkan engine for the same NVIDIA GPU")
     parser.add_argument("--models-dir", action="append", type=Path, default=[])
     parser.add_argument("--reports", type=Path, default=Path("benchmark-reports"))
     parser.add_argument("--threads", type=int, required=True)
@@ -266,11 +428,16 @@ def main():
     listen = "0.0.0.0" if options.lan_address else "127.0.0.1"
     with ThreadingHTTPServer((listen, options.port), Page) as server:
         server.benchmarks = Benchmarks(options)
+        server.downloads = model_catalog.Downloads()
+        scheduler = threading.Thread(target=server.benchmarks.schedule, daemon=True)
+        scheduler.start()
+        threading.Thread(target=server.benchmarks.monitor_host, daemon=True).start()
         address = options.lan_address or listen
         print(f"AI Controls on {socket.gethostname()}: http://{address}:{server.server_port}/", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
+            server.benchmarks.shutdown.set()
             server.benchmarks.stopping.set()
             if server.benchmarks.thread:
                 server.benchmarks.thread.join(timeout=20)
