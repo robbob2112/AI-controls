@@ -6,7 +6,7 @@ import ai_permissions
 MAX_BYTES = 3000000
 
 
-def destination(url, permissions=None):
+def destination(url, permissions=None, *, address_check=None):
     u = urllib.parse.urlsplit(url)
     if (
         u.scheme not in ("http", "https")
@@ -28,6 +28,9 @@ def destination(url, permissions=None):
     ips = list(dict.fromkeys(x[4][0] for x in addresses))
     if not ips or any(not ipaddress.ip_address(ip).is_global for ip in ips):
         raise ValueError("Internet tools cannot access local/private/reserved addresses")
+    if address_check:
+        for ip in ips:
+            address_check(ip)
     return u, port, ips[0]
 
 
@@ -55,10 +58,10 @@ class Text(html.parser.HTMLParser):
             self.parts.append(data)
 
 
-def read(url, permissions):
+def read(url, permissions, *, address_check=None):
     ai_permissions.require("fetch_public_page", permissions)
     for redirect in range(6):
-        u, port, ip = destination(url, permissions)
+        u, port, ip = destination(url, permissions, address_check=address_check)
         # Connect to the validated address directly; TLS still verifies the original hostname.
         connection = http.client.HTTPConnection(u.hostname, port, timeout=12)
         connection.sock = socket.create_connection((ip, port), timeout=12)
@@ -113,8 +116,8 @@ def read(url, permissions):
     raise ValueError("Too many redirects")
 
 
-def fetch(url, permissions):
-    url, kind, text = read(url, permissions)
+def fetch(url, permissions, *, address_check=None):
+    url, kind, text = read(url, permissions, address_check=address_check)
     links = []
     if kind in ("text/html", "application/xhtml+xml"):
         parser = Text()
@@ -181,11 +184,11 @@ class DuckDuckGoResults(html.parser.HTMLParser):
             self.current = None
 
 
-def search(query, permissions):
+def search(query, permissions, *, address_check=None):
     ai_permissions.require('search_web', permissions)
     query = search_query(query)
     url = 'https://html.duckduckgo.com/html/?' + urllib.parse.urlencode({'q': query})
-    _, _, markup = read(url, permissions)
+    _, _, markup = read(url, permissions, address_check=address_check)
     if 'id="challenge-form"' in markup or 'anomaly-modal' in markup:
         raise ValueError('DuckDuckGo requires human verification from this server')
     parser = DuckDuckGoResults()

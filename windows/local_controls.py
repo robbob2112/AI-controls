@@ -218,18 +218,26 @@ def report_path(folder, filename):
 
 
 def tripwire_status(folder):
+    unknown = {"active": None, "latest": None}
     try:
         state = load_settings(folder / "cn-tripwire-status.json")
-        if not isinstance(state.get("active"), bool) or not 0 <= time.time() - state["checked_at"] < 90:
-            return {"active": None, "latest": None}
-        latest = state.get("latest")
-        if isinstance(latest, dict) and latest.get("direction") == "Outbound":
-            timestamp = latest.get("time")
-            if isinstance(timestamp, (int, float)) and math.isfinite(timestamp):
-                return {"active": state["active"], "latest": {"time": timestamp, "direction": latest["direction"]}}
-        return {"active": state["active"], "latest": None}
+        if isinstance(state.get("active"), bool) and 0 <= time.time() - state["checked_at"] < 90:
+            latest = state.get("latest")
+            if isinstance(latest, dict) and latest.get("direction") == "Outbound":
+                timestamp = latest.get("time")
+                if isinstance(timestamp, (int, float)) and math.isfinite(timestamp):
+                    return {"active": state["active"], "latest": {"time": timestamp, "direction": "Outbound"}}
+            return {"active": state["active"], "latest": None}
     except (AttributeError, OSError, ValueError, KeyError, TypeError):
-        return {"active": None, "latest": None}
+        pass
+    try:
+        chat = load_settings(folder / "cn-tripwire-chat.json")
+        timestamp = chat.get("time")
+        if isinstance(timestamp, (int, float)) and math.isfinite(timestamp):
+            return {"active": None, "latest": {"time": timestamp, "direction": "Outbound", "scope": "chat"}}
+    except (AttributeError, OSError, ValueError, TypeError):
+        pass
+    return unknown
 
 
 def results(folder):

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import cuda_benchmark
+import chat_internet
 from hardware_history import History
 import local_controls
 import model_catalog
@@ -435,6 +436,15 @@ class Page(BaseHTTPRequestHandler):
         if path == "/api/cn-tripwire":
             self.reply(200, local_controls.tripwire_status(folder))
             return
+        if path == "/api/chat-internet":
+            local = self.local_chat_client()
+            try:
+                if local:
+                    chat_internet.prefixes(folder)
+                self.reply(200, {"available": local, "reason": None if local else "Web access is available directly on this host."})
+            except (OSError, ValueError) as error:
+                self.reply(200, {"available": False, "reason": str(error)})
+            return
         if path in assets:
             filename, media_type = assets[path]
             body = Path(__file__).with_name(filename).read_bytes()
@@ -485,6 +495,12 @@ class Page(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Provide a JSON object")
             benchmarks = self.server.benchmarks
+            if self.path == "/api/chat-internet":
+                if not self.local_chat_client():
+                    self.reply(403, {"error": "Web access is available directly on this host."})
+                    return
+                self.reply(200, chat_internet.lookup(data, benchmarks.options.reports))
+                return
             if self.path == "/api/model-search":
                 self.reply(200, model_catalog.search(data, benchmarks.gpu_weight_limit))
                 return

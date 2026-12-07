@@ -29,6 +29,13 @@ in the reports directory. To display a peer's alert alongside it, set its privat
 `/api/cn-tripwire` URL in the `url` property of `cn-tripwire-peer.json`. The peer must allow the
 Status page's origin for this endpoint. The indicator marks enforcement unverified when it has no
 fresh data.
+
+When opened on the host, portable AI Chat supports explicit public web requests with `/search query`
+or `/read https://example.com`. Enable Internet in Conversation access for that chat. If site
+restriction is enabled, list the hostnames needed for the request, including `html.duckduckgo.com`
+for search. Empty restricted lists deny all sites. The host needs its reviewed mainland-China
+IPv4 and IPv6 prefix files as `cn-v4.txt` and `cn-v6.txt` in the reports directory.
+Public web requests check those addresses before connecting. This applies to chat traffic only.
 Linux BMC cooling and the authenticated multi-host gateway are configured separately.
 
 On Windows, install Python 3.12 or later with its `py` launcher, your GPU driver, and optionally Ollama.

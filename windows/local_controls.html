@@ -154,6 +154,15 @@
         <button id="chat-stop" type="button" disabled>Stop</button>
         <button id="chat-delete" type="button">Delete conversation</button>
       </div>
+      <details class="chat-advanced"><summary>Conversation access</summary>
+        <fieldset id="chat-web-access" disabled><legend>Internet &amp; websites</legend>
+          <label><input id="chat-web-enabled" type="checkbox"> Search and read public websites</label>
+          <label><input id="chat-web-restricted" type="checkbox"> Restrict internet to listed websites</label>
+          <label>Allowed websites <textarea id="chat-web-sites" rows="2" placeholder="example.com, *.example.com"></textarea></label>
+          <button id="chat-web-save" type="button">Save access</button>
+        </fieldset>
+        <p id="chat-web-status" role="status"></p>
+      </details>
       <details class="chat-advanced"><summary>Advanced generation settings</summary><div class="grid">
         <label>Context tokens <input id="chat-context-size" type="number" min="512" max="65536" placeholder="Model preset"></label>
         <label>Temperature <input id="chat-temperature" type="number" min="0" max="2" step="0.05" placeholder="Model default"></label>
@@ -179,12 +188,12 @@
         <button id="chat-create-workspace" type="button">Add workspace</button>
       </details>
       <fieldset><legend>Conversation access</legend>
-        <p class="muted">Alien supports local model replies and attachments. The following controls require HAL’s authenticated services.</p>
+        <p class="muted">Workspace and lab tools require configured services.</p>
         <div class="chat-access">
-          <fieldset disabled><legend>Internet &amp; websites</legend>
-            <label><input type="checkbox"> Search and read public websites</label>
-            <label><input type="checkbox"> Restrict internet to listed websites</label>
-            <label>Allowed websites <textarea rows="2"></textarea></label>
+          <fieldset id="chat-new-web-access" disabled><legend>Internet &amp; websites</legend>
+            <label><input id="chat-new-web-enabled" type="checkbox"> Search and read public websites</label>
+            <label><input id="chat-new-web-restricted" type="checkbox"> Restrict internet to listed websites</label>
+            <label>Allowed websites <textarea id="chat-new-web-sites" rows="2" placeholder="example.com, *.example.com"></textarea></label>
           </fieldset>
           <fieldset disabled><legend>Workspace &amp; coding</legend>
             <label><input type="checkbox"> Read and fetch Gitea repositories</label>

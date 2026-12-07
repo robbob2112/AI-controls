@@ -8,6 +8,7 @@
 - Show GPU cooldown notifications on Status, including the recovery threshold, cooldown count, resumed and terminal states, and a link to the saved report.
 - Show China tripwire alerts on Status. The local indicator distinguishes verified protection from unavailable enforcement, and the page can display a separate peer-host alert.
 - Removed the PVP-specific deployment control from the portable AI Chat conversation-access form.
+- Added opt-in public web commands for host-local chat, using the shared permissions and web reader. Chat checks the country address lists before connecting and reports blocked requests in Status.
 
 ## 2026-11-25
 

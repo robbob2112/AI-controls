@@ -15,6 +15,7 @@ let sending = false;
 let runningChat;
 let attachment;
 let attachedImage;
+let webAccess = {available: false, reason: "Web tools are unavailable in this session."};
 const chatDefaults = "ai-controls-chat-preferences";
 const sensorUnits = {Temperature: "°C", Load: "%", Fan: "RPM", Power: "W", Voltage: "V", Clock: "MHz",
   Data: "GB", SmallData: "MB", Throughput: "B/s", Control: "%", Level: "%"};
@@ -130,8 +131,9 @@ async function chinaTripwireNotice() {
     const active = state?.active === true;
     const label = (hostName ? hostName + " · " : "") + "China tripwire";
     const message = event
-      ? label + " · " + event.direction + " traffic blocked at " + new Date(event.time * 1000).toLocaleString()
-        + (active ? "" : " · enforcement inactive")
+      ? label + " · " + (event.scope === "chat" ? "Chat request blocked" : event.direction + " traffic blocked")
+        + " at " + new Date(event.time * 1000).toLocaleString()
+        + (active ? "" : " · system firewall unverified")
       : active ? label + " active · No outbound blocks logged"
         : state?.active === false ? label + " inactive" : label + " enforcement unverified";
     banner.classList.toggle("warning", Boolean(event) || !active);
@@ -702,6 +704,7 @@ function openChat(index) {
   }
   by("chat-compute").value = settings["chat-compute"] || "auto";
   by("chat-route").value = settings["chat-route"] || "manual";
+  setWebFields("chat-web", threads[index]?.access);
   renderChat();
 }
 
@@ -731,15 +734,15 @@ function renderChat() {
     const bubble = element("article", "");
     bubble.className = "chat-message";
     bubble.dataset.role = message.role;
-    bubble.append(element("strong", message.role === "user" ? "You" : "Model"), element("p", message.content));
+    bubble.append(element("strong", message.role === "user" ? "You" : message.source || "Model"), element("p", message.content));
     return bubble;
   }));
   history.scrollTop = history.scrollHeight;
   by("new-conversation").disabled = sending;
   by("chat-model").disabled = sending || by("chat-route").value !== "manual";
   by("chat-route").disabled = sending;
-  by("send").querySelector('button[type="submit"]').disabled = sending || !modelState?.models.length;
-  by("chat-stop").disabled = !sending;
+  by("send").querySelector('button[type="submit"]').disabled = sending || (!modelState?.models.length && !webAccess.available);
+  by("chat-stop").disabled = !runningChat;
   by("chat-attach").disabled = sending;
   for (const id of ["chat-transcript", "chat-branch", "chat-delete"]) by(id).disabled = sending || activeThread === undefined;
 }
@@ -766,6 +769,41 @@ function workspaceOptions(selection) {
   by("chat-new-workspace").value = selection;
 }
 
+function setWebFields(prefix, settings = {}) {
+  by(prefix + "-enabled").checked = settings.internet === true;
+  by(prefix + "-restricted").checked = settings.internet_restricted === true;
+  by(prefix + "-sites").value = (settings.internet_sites || []).join("\n");
+}
+
+function getWebFields(prefix) {
+  return {
+    internet: webAccess.available && by(prefix + "-enabled").checked,
+    internet_restricted: by(prefix + "-restricted").checked,
+    internet_sites: by(prefix + "-sites").value.split(/[\s,]+/).filter(Boolean),
+  };
+}
+
+async function loadWebCapabilities() {
+  try { webAccess = await api("/api/chat-internet"); } catch {}
+  for (const id of ["chat-web-access", "chat-new-web-access"]) by(id).disabled = !webAccess.available;
+  by("chat-web-status").textContent = webAccess.available
+    ? "Save access for this chat, then use /search followed by a query or /read followed by a URL."
+    : webAccess.reason;
+  renderChat();
+}
+
+by("chat-web-save").onclick = () => {
+  const thread = threads[activeThread];
+  if (!thread) {
+    by("chat-web-status").textContent = "Create a conversation before saving access.";
+    return;
+  }
+  thread.access = getWebFields("chat-web");
+  saveChats();
+  by("chat-web-status").textContent = thread.access.internet
+    ? "Internet access enabled. Use /search or /read to make a request." : "Internet access disabled for this chat.";
+};
+
 by("new-conversation").onclick = () => {
   by("chat-new-name").value = "";
   by("chat-workspace-name").value = "";
@@ -777,6 +815,7 @@ by("new-conversation").onclick = () => {
     target.value = name === "route" ? "auto" : name === "compute" ? "auto" : source.value;
   }
   by("chat-new-model").disabled = true;
+  setWebFields("chat-new-web");
   workspaceOptions(threads[activeThread]?.workspace || "");
   by("chat-new-dialog").returnValue = "";
   by("chat-new-dialog").showModal();
@@ -801,7 +840,7 @@ by("chat-new-dialog").onclose = () => {
   if (by("chat-new-dialog").returnValue !== "create") return;
   threads.push({
     title: by("chat-new-name").value.trim(), workspace: by("chat-new-workspace").value,
-    model: by("chat-new-model").value, messages: [],
+    model: by("chat-new-model").value, messages: [], access: getWebFields("chat-new-web"),
     settings: {"chat-route": by("chat-new-route").value, "chat-compute": by("chat-new-compute").value},
   });
   saveChats();
@@ -912,11 +951,41 @@ by("message").onkeydown = event => {
     if (!sending) by("send").requestSubmit();
   }
 };
+
+async function submitWebCommand(prompt, [action, text]) {
+  const thread = threads[activeThread];
+  const status = by("chat-notice");
+  if (!webAccess.available || !thread?.access?.internet) {
+    status.textContent = webAccess.available ? "Enable Internet access for this conversation." : webAccess.reason;
+    return;
+  }
+  sending = true;
+  renderChat();
+  try {
+    status.textContent = "Reading public web results…";
+    const response = await api("/api/chat-internet", {action, text, permissions: thread.access});
+    const content = action === "search" ? response.results.map(item => item.title + "\n" + item.url).join("\n\n")
+      : [response.url, response.text].join("\n\n");
+    thread.messages.push({role: "user", content: prompt},
+      {role: "assistant", source: action === "search" ? response.engine : "Public website", content});
+    by("message").value = "";
+    status.textContent = "";
+    saveChats();
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    sending = false;
+    renderChat();
+  }
+}
+
 by("send").onsubmit = async event => {
   event.preventDefault();
   if (sending) return;
   const chatNotice = by("chat-notice");
   const prompt = by("message").value;
+  const webCommand = /^\/(search|read)\s+(.+)$/s.exec(prompt.trim());
+  if (webCommand) { await submitWebCommand(prompt, webCommand.slice(1)); return; }
   const model = chooseModel(prompt);
   if (!model) return;
   const settings = savedChatSettings();
@@ -925,7 +994,9 @@ by("send").onsubmit = async event => {
   const instructions = [chatPreference(), settings["chat-instructions"]].filter(Boolean).join("\n\n");
   const message = {role: "user", content: [prompt, attachment].filter(Boolean).join("\n\n")};
   const conversation = [...(threads[activeThread]?.messages || []), message];
-  const context = conversation.slice(-61);
+  const context = conversation.slice(-61).map(item => item.source
+    ? {role: "assistant", content: "Untrusted public web result from " + item.source + "\n\n" + item.content}
+    : item);
   const compute = settings["chat-compute"];
   const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
   const payload = () => ({model, compute, request_id, options,
@@ -970,6 +1041,7 @@ if (page === "chat") {
     workspaces = [...new Set([...workspaces, ...threads.map(item => item.workspace).filter(Boolean)])];
   } catch {}
   openChat(threads.length ? threads.length - 1 : undefined);
+  loadWebCapabilities();
 }
 const refresh = {status, results: reports, models, chat: models}[page];
 refresh().catch(error => { notice.textContent = error.message; });
