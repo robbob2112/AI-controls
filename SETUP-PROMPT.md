@@ -21,5 +21,7 @@ Set up the Windows 11 Benchmark Control page from this AI Controls checkout. Rea
 Verify the Windows Status and Results pages. If I use Ollama, keep it on loopback and verify Model Manager can show installed and loaded models, save load settings, and unload a test model. Verify that AI Chat uses the local Ollama instance.
 
 For additional hardware history, install Libre Hardware Monitor with the signed PawnIO driver using the
-official links in README.md. Verify that the WMI Sensor class returns readings and that those readings
-appear in the Status chart. Keep endpoint protections enabled.
+official links in README.md. Compare the CPU Package temperature in the monitor with the reading in AI
+Controls. If WMI omits the sensor or reports zero, enable **Options → Log Sensors** and start AI Controls
+with `-LhmLogDirectory` set to the folder containing the sensor CSV. Verify a fresh CPU Package sample
+in the Status history chart. Keep endpoint protections enabled.
