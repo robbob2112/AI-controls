@@ -176,9 +176,12 @@ def results(folder):
             score = report.get("scores", {})
             records.append({"file": path.name, "backend": report.get("backend", ""),
                             "time": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+                            "status": report.get("status", "complete"),
                             "score": score.get("score"), "seconds": score.get("basket_seconds"),
                             "generation_rate": score.get("generation_tokens_per_second"),
                             "prompt_rate": score.get("prompt_tokens_per_second"),
+                            "suite": report.get("suite", "NormieBench"), "pass_at_1": report.get("pass_at_1"),
+                            "subset": report.get("subset", False),
                             "stable": score.get("stable"), "build": report.get("software", {}).get("build_commit") or report.get("engine"),
                             "flags": report.get("local_sweep", {}).get("flags", [])})
         except (OSError, ValueError, TypeError):

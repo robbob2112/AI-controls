@@ -5,6 +5,8 @@ let selectedState;
 let refreshing = false;
 let approvedPlan;
 let replayed = false;
+const codingFields = {context: "coding-context", max_tokens: "coding-tokens",
+  temperature: "coding-temperature", seed: "coding-seed", limit: "coding-limit"};
 
 async function request(path, data) {
   const response = await fetch(path, data ? {
@@ -18,6 +20,11 @@ async function request(path, data) {
 function controls() {
   const ready = !!model.value && !!selectedState;
   for (const id of ["run", "optimize", "optimize-all", "run-manual", "save-manual", "reference"]) by(id).disabled = !ready;
+  const coding = by("suite").value !== "normiebench";
+  by("optimize").disabled ||= coding;
+  by("optimize-all").disabled ||= coding;
+  by("run").textContent = coding ? "Run selected suite" : "Run NormieBench";
+  by("coding-settings").hidden = !coding;
   by("confirm").disabled = !approvedPlan;
   by("save").disabled = selectedState?.current.model !== model.value;
 }
@@ -27,6 +34,7 @@ async function refresh() {
   refreshing = true;
   try {
     const state = await request("/api/state");
+    state.coding_suites ??= {};
     if (JSON.stringify(state.models) !== JSON.stringify(selectedState?.models)) {
       const selected = model.value;
       model.replaceChildren(new Option("Choose a model", ""), ...state.models.map(item => new Option(item.label, item.id)));
@@ -36,6 +44,12 @@ async function refresh() {
         li.textContent = item.label;
         return li;
       }));
+    }
+    if (!selectedState || JSON.stringify(Object.keys(state.coding_suites)) !== JSON.stringify(Object.keys(selectedState.coding_suites))) {
+      const suite = by("suite").value;
+      by("suite").replaceChildren(new Option("NormieBench", "normiebench"),
+        ...Object.entries(state.coding_suites).map(([key, item]) => new Option(`${item.name} ${item.version}`, key)));
+      by("suite").value = state.coding_suites[suite] ? suite : "normiebench";
     }
     if (JSON.stringify(Object.keys(state.engines)) !== JSON.stringify(Object.keys(selectedState?.engines || {}))) {
       const backend = by("backend").value || state.backend;
@@ -55,8 +69,10 @@ async function refresh() {
     if (!state.models.length) status.textContent = "No compatible installed models found.";
     by("results").hidden = !state.result;
     if (state.result) {
-      const {scores, sweep, report} = state.result;
-      by("result").textContent = [
+      const {scores, sweep, report, coding} = state.result;
+      by("result").textContent = coding
+        ? `${coding.suite} · ${coding.passed} of ${coding.scored} passed · ${coding.pass_at_1.toFixed(2)}%${coding.subset ? " (subset)" : ""}\nReport: ${report}`
+        : [
         `Score ${scores.score.toLocaleString()} · ${scores.basket_seconds} s`,
         `Flags: ${sweep.flags.join(" ") || "NormieBench defaults"}`,
         `Peak GPU temperature: ${sweep.thermal.peak_c} °C · Cooldowns: ${sweep.thermal.cooldowns}`,
@@ -89,7 +105,8 @@ function renderQueue(state) {
   by("queue-table").hidden = !pending.length;
   by("queue-rows").replaceChildren(...pending.map((job, index) => {
     const row = document.createElement("tr");
-    row.insertCell().textContent = `${job.label} · ${job.backend?.toUpperCase() || ""} · ${job.optimize ? "Optimization sweep" : "NormieBench"}`;
+    const suite = state.coding_suites[job.suite]?.name || "NormieBench";
+    row.insertCell().textContent = `${job.label} · ${job.backend?.toUpperCase() || ""} · ${job.optimize ? "Optimization sweep" : suite}`;
     row.insertCell().textContent = job.earliest ? new Date(job.earliest * 1000).toLocaleString() : "Next available";
     const actions = row.insertCell();
     for (const [label, action, disabled] of [["Up", "up", !index], ["Down", "down", index === pending.length - 1],
@@ -109,14 +126,23 @@ function preview(optimize, chosenSettings, all = false) {
   const earliest = by("earliest").value;
   const backend = by("backend").value;
   const device = selectedState.engines[backend].device;
+  const suite = by("suite").value;
+  const coding = selectedState.coding_suites[suite];
+  const codingSettings = coding ? Object.fromEntries(Object.entries(codingFields).map(([key, id]) => {
+    if (!by(id).checkValidity()) by(id).reportValidity();
+    return [key, Number(by(id).value)];
+  })) : null;
+  if (coding && Object.values(codingFields).some(id => !by(id).checkValidity())) return;
   approvedPlan = {model: model.value, optimize, settings: chosenSettings,
     placement: by("placement").value, earliest: earliest ? new Date(earliest).toISOString() : "",
-    cooldown: Number(by("cooldown").value), backend: all ? "all" : backend};
+    cooldown: Number(by("cooldown").value), backend: all ? "all" : backend, suite, coding_settings: codingSettings};
   const description = [
     `${model.selectedOptions[0].textContent} · ${all ? "All installed backends, one at a time" : `${device} · ${backend.toUpperCase()}`}`,
-    ...selectedState.workloads.map(row => `${row.name}: ${row.prompt_tokens} prompt tokens / ${row.generated_tokens} generated tokens`),
-    optimize ? "Sweep batches 128–2048 and f16/q8_0/q4_0 KV caches. Confirm the three fastest configurations."
-      : `${selectedState.repetitions} measured repetitions`,
+    ...(coding ? [`${coding.name} ${coding.version}: ${Math.min(codingSettings.limit || coding.tasks, coding.tasks)} of ${coding.tasks} coding tasks.`,
+      "Generates answers with the local model and grades them in the offline container."]
+      : [...selectedState.workloads.map(row => `${row.name}: ${row.prompt_tokens} prompt tokens / ${row.generated_tokens} generated tokens`),
+        optimize ? "Sweep batches 128–2048 and f16/q8_0/q4_0 KV caches. Confirm the three fastest configurations."
+          : `${selectedState.repetitions} measured repetitions`]),
     `GPU cooldown: ${approvedPlan.cooldown} minutes maximum. Report stays local.`,
   ];
   if (!optimize) description.push(JSON.stringify(chosenSettings || selectedState.engines[backend].defaults[model.value] || "Reference defaults", null, 2));
@@ -156,6 +182,12 @@ async function reviewReplay(name) {
   model.value = matched[0].id;
   by("backend").value = report.backend;
   by("backend").onchange();
+  const suite = report.local_job?.suite || "normiebench";
+  if (suite !== "normiebench") {
+    if (!selectedState.coding_suites[suite]) { status.textContent = "The saved report’s coding suite is unavailable."; return; }
+    by("suite").value = suite;
+    for (const [key, id] of Object.entries(codingFields)) if (report.settings?.[key] != null) by(id).value = report.settings[key];
+  }
   loadPreset(true);
   const prior = {threads: report.execution?.threads, offload: report.execution?.gpu_layers,
     flash: report.execution?.flash_attention ? "on" : "off"};
@@ -184,6 +216,7 @@ function settings() {
     typeof reference[name] === "number" ? Number(by(name).value) : by(name).value]));
 }
 model.onchange = () => { approvedPlan = null; by("preview").hidden = true; loadPreset(); controls(); };
+by("suite").onchange = () => { approvedPlan = null; by("preview").hidden = true; controls(); };
 by("backend").onchange = () => {
   model.onchange();
   const {gpu, device} = selectedState.engines[by("backend").value];

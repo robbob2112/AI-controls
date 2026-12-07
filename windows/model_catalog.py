@@ -2,7 +2,9 @@
 
 import json
 import os
+from fnmatch import fnmatchcase
 from pathlib import Path
+import re
 import sys
 from threading import Lock, Thread
 from urllib.error import URLError
@@ -22,6 +24,11 @@ def search(data):
             or not isinstance(term, str) or len(term) > 100
             or not isinstance(family, str) or len(family) > 200):
         raise ValueError("Select an available catalog and enter a valid search")
+    pattern = None
+    if not family and any(char in term for char in "*?"):
+        literals = re.split(r"[*?]+", term)
+        pattern = "".join({"[": "[[]", "]": "[]]"}.get(char, char) for char in term.casefold())
+        term = max(literals, key=len).strip()
     try:
         if source in external.SOURCES:
             matches = external.lookup(source, term, family, remote.model_purpose)
@@ -29,6 +36,8 @@ def search(data):
             matches = remote.lookup({"source": source, "query": term, "family": family})
     except (OSError, URLError, KeyError, TypeError) as exc:
         raise ValueError("The selected model catalog is temporarily unavailable") from exc
+    if pattern:
+        matches = [item for item in matches if fnmatchcase(item["name"].casefold(), pattern)]
     return {"matches": matches}
 
 

@@ -55,6 +55,27 @@ using the currently installed engine. If a reviewed Vulkan build exposes the sam
 pass its `llama-bench.exe` with `-VulkanEngine` to select either backend or queue both optimization sweeps
 sequentially. On Linux the equivalent option is `--vulkan-engine`.
 
+### Standardized coding suites on the portable pages
+
+Install Docker on Linux or in a WSL distribution. Pre-pull the reviewed [official EvalPlus grader](https://github.com/evalplus/evalplus#code-correctness-evaluation-humaneval-or-mbpp)
+and use the image's immutable `repo@sha256:…` reference. Save the official [HumanEval+ dataset](https://github.com/evalplus/humanevalplus_release/releases/tag/v0.1.10)
+as `HumanEvalPlus-v0.1.10.jsonl.gz` and the [MBPP+ dataset](https://github.com/evalplus/mbppplus_release/releases/tag/v0.2.0)
+as `MbppPlus-v0.2.0.jsonl.gz` in the fixtures directory. Keep the matching `llama-server` next to each benchmark engine.
+Launch with `-EvalPlusFixtures`, `-EvalPlusImage`, and `-EvalPlusDistro` on Windows or the corresponding
+`--evalplus-fixtures` and `--evalplus-image` options on Linux. The server validates the fixture digests
+and the grader runs offline with only the current trial mounted. Choose a task limit for a short trial,
+or leave it at zero for the full release. Subset scores are marked in Results.
+
+To make BigCodeBench Instruct available, place the verified v0.1.4 Instruct fixture in the same directory
+as `bigcodebench-v0.1.4.jsonl.gz` and pass the official grader's immutable reference with `-BigCodeBenchImage`
+or `--bigcodebench-image`. The expected fixture digest is recorded in `windows/standardized.py`.
+
+For LiveCodeBench, place `test.jsonl` and `test2.jsonl` through `test6.jsonl` from the pinned
+[code-generation dataset revision](https://huggingface.co/datasets/livecodebench/code_generation_lite/tree/0fe84c3912ea0c4d4a78037083943e8f0c4dd505)
+in a `lcb-release-v6` directory under the fixtures directory. Pass a clean
+[reviewed grader checkout](https://github.com/LiveCodeBench/LiveCodeBench/tree/28fef95ea8c9f7a547c8329f2cd3d32b92c1fa24)
+with `-LiveCodeBenchSource` or `--livecodebench-source`. The dataset and grader checkout are mounted read-only.
+
 For NVIDIA CUDA, the installed driver supplies `nvidia-smi`. For Vulkan on Windows, run the open-source
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and use the `Identifier`
 of the matching GPU core temperature sensor with `-Backend vulkan -LhmSensor '<identifier>'`. To list candidates:

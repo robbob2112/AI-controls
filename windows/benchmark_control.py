@@ -18,6 +18,7 @@ import cuda_benchmark
 from hardware_history import History
 import local_controls
 import model_catalog
+import standardized
 from local_models import installed
 
 
@@ -56,6 +57,10 @@ class Benchmarks:
             self.engines["vulkan"] = (engine, target, details)
         self.options.reports.mkdir(parents=True, exist_ok=True)
         self.history = History(self.options.reports)
+        self.evalplus = (standardized.EvalPlus(self.options.evalplus_fixtures, self.options.evalplus_image,
+                                               self.options.evalplus_distro, self.options.bigcodebench_image,
+                                               self.options.livecodebench_source)
+                         if self.options.evalplus_fixtures else None)
         records = local_controls.load_settings(self.options.reports / "benchmark-queue.json")
         self.pending = records.get("pending", []) if isinstance(records, dict) else []
 
@@ -105,7 +110,8 @@ class Benchmarks:
                     "engines": {name: {"device": device, "gpu": detail["gpu"], "defaults": self.defaults(name)}
                                 for name, (_, device, detail) in self.engines.items()},
                     "workloads": cuda_benchmark.PROFILE["diagnostics"] + cuda_benchmark.PROFILE["workloads"],
-                    "repetitions": cuda_benchmark.PROFILE["repetitions"]}
+                    "repetitions": cuda_benchmark.PROFILE["repetitions"],
+                    "coding_suites": self.evalplus.available() if self.evalplus else {}}
 
     def monitor_host(self):
         while not self.shutdown.is_set():
@@ -115,7 +121,8 @@ class Benchmarks:
                 pass
             self.shutdown.wait(60)
 
-    def start(self, model, optimize, settings=None, *, placement="now", earliest="", cooldown=0, backend=None):
+    def start(self, model, optimize, settings=None, *, placement="now", earliest="", cooldown=0, backend=None,
+              suite="normiebench", coding_settings=None):
         if type(optimize) is not bool:
             raise ValueError("Choose benchmark or optimization sweep")
         path = self.inventory().get(model)
@@ -128,6 +135,12 @@ class Benchmarks:
         if backend is not None and (not isinstance(backend, str) or
                                     (backend not in self.engines and not (backend == "all" and optimize))):
             raise ValueError("Choose an installed backend")
+        if not isinstance(suite, str):
+            raise ValueError("Choose an installed test suite")
+        if suite != "normiebench":
+            if optimize or not self.evalplus or suite not in self.evalplus.available():
+                raise ValueError("Choose a configured coding suite without a NormieBench sweep")
+            coding_settings = standardized.settings({} if coding_settings is None else coding_settings)
         targets = list(self.engines) if backend == "all" else [backend or self.backend]
         if not isinstance(earliest, str):
             raise ValueError("Choose a valid start time")
@@ -138,7 +151,8 @@ class Benchmarks:
                 raise ValueError("The benchmark queue already has 50 tests")
             jobs = [{"id": uuid4().hex, "model": model, "label": path.name, "backend": target, "optimize": optimize,
                      "flags": self.defaults(target).get(model, []) if settings is None else local_controls.benchmark_flags(settings),
-                     "earliest": scheduled, "cooldown": cooldown} for target in targets]
+                     "earliest": scheduled, "cooldown": cooldown, "suite": suite,
+                     "coding_settings": coding_settings} for target in targets]
             pending = self.pending + jobs if placement == "end" else jobs + self.pending
             self.write_queue(pending)
         return {"started": True, "queued": True, "id": jobs[0]["id"], "jobs": len(jobs)}
@@ -190,23 +204,33 @@ class Benchmarks:
                 self.current["message"] = message
 
         options = self.options
+        suite = job.get("suite", "normiebench")
+        backend = job.get("backend", self.backend)
         try:
             path = self.inventory().get(job["model"])
             if not path:
                 raise ValueError("The queued model is no longer installed")
-            backend = job.get("backend", self.backend)
             engine, device, _ = self.engines[backend]
             initial = self.temperature()
             monitor = cuda_benchmark.ThermalMonitor(options.gpu, options.stop_temp, options.resume_temp,
                                                     self.stopping, self.temperature)
-            report = cuda_benchmark.run(engine, path, device, options.gpu, options.threads,
-                                        monitor, progress, optimize=job["optimize"],
-                                        saved_flags=job["flags"], hardware=self.gpu(backend))
+            if suite == "normiebench":
+                report = cuda_benchmark.run(engine, path, device, options.gpu, options.threads,
+                                            monitor, progress, optimize=job["optimize"],
+                                            saved_flags=job["flags"], hardware=self.gpu(backend))
+            else:
+                if not self.evalplus:
+                    raise ValueError("The queued coding suite is no longer configured")
+                report = self.evalplus.run(options.reports, suite, path, engine, device, job["flags"], options.threads,
+                                           job["coding_settings"], monitor, progress)
             report["local_job"] = {key: job[key] for key in ("label", "optimize", "flags", "cooldown")}
+            report["local_job"]["suite"] = suite
             saved = cuda_benchmark.save(options.reports, report)
             with self.lock:
-                self.result = {"report": saved.name, "scores": report["scores"],
-                               "sweep": report["local_sweep"], "optimized": job["optimize"], "backend": backend}
+                self.result = {"report": saved.name, "scores": report.get("scores"),
+                               "sweep": report.get("local_sweep"), "optimized": job["optimize"], "backend": backend,
+                               "coding": ({key: report[key] for key in ("suite", "scored", "passed", "pass_at_1", "subset")}
+                                          if suite != "normiebench" else None)}
             if job["cooldown"]:
                 deadline = time.monotonic() + 60 * job["cooldown"]
                 while (time.monotonic() < deadline and not self.stopping.is_set()
@@ -216,8 +240,17 @@ class Benchmarks:
             with self.lock:
                 self.current.update(status="complete", message="Report saved locally")
         except (OSError, ValueError, RuntimeError, SubprocessError, KeyError, TypeError) as error:
+            failed = "stopped" if self.stopping.is_set() else "failed"
+            details = {"status": failed, "backend": backend, "model": job["label"],
+                       "suite": standardized.SUITES[suite][0] if suite in standardized.SUITES else "NormieBench",
+                       "local_error": str(error), "publication": "local-only"}
+            try:
+                path = cuda_benchmark.save(options.reports, details, f"normiebench-{failed}-{job['id']}.json")
+                details["report"] = path.name
+            except OSError:
+                pass
             with self.lock:
-                self.current.update(status="stopped" if self.stopping.is_set() else "failed", message=str(error))
+                self.current.update(status=failed, message=str(error), report=details.get("report"))
 
     def save_settings(self, model):
         with self.lock:
@@ -380,7 +413,8 @@ class Page(BaseHTTPRequestHandler):
             elif self.path == "/api/run":
                 result = benchmarks.start(data["model"], data.get("optimize", False), data.get("settings"),
                                           placement=data.get("placement", "now"), earliest=data.get("earliest", ""),
-                                          cooldown=data.get("cooldown", 0), backend=data.get("backend"))
+                                          cooldown=data.get("cooldown", 0), backend=data.get("backend"),
+                                          suite=data.get("suite", "normiebench"), coding_settings=data.get("coding_settings"))
             elif self.path == "/api/save":
                 result = benchmarks.save_settings(data["model"])
             elif self.path == "/api/save-manual":
@@ -401,6 +435,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", required=True, type=Path)
     parser.add_argument("--vulkan-engine", type=Path, help="Optional Vulkan engine for the same NVIDIA GPU")
+    parser.add_argument("--evalplus-fixtures", type=Path, help="Directory containing the official EvalPlus datasets")
+    parser.add_argument("--evalplus-image", help="Official EvalPlus Docker image pinned by digest")
+    parser.add_argument("--evalplus-distro", help="WSL distribution running the Docker daemon on Windows")
+    parser.add_argument("--bigcodebench-image", help="Official BigCodeBench grader pinned by digest")
+    parser.add_argument("--livecodebench-source", type=Path, help="Reviewed LiveCodeBench grader checkout")
     parser.add_argument("--models-dir", action="append", type=Path, default=[])
     parser.add_argument("--reports", type=Path, default=Path("benchmark-reports"))
     parser.add_argument("--threads", type=int, required=True)
@@ -419,6 +458,8 @@ def main():
         parser.error("Use a valid thread count and GPU index")
     if not 0 < options.resume_temp < options.stop_temp:
         parser.error("Set positive temperatures with the resume point below the stop point")
+    if bool(options.evalplus_fixtures) != bool(options.evalplus_image):
+        parser.error("Configure both the EvalPlus fixtures directory and grading image")
     if options.lan_address or options.lan_subnet:
         if (not options.lan_address or not options.lan_subnet or options.lan_address not in options.lan_subnet
                 or not any(options.lan_subnet.subnet_of(IPv4Network(private_range))

@@ -2,6 +2,11 @@
 param(
     [string]$Engine,
     [string]$VulkanEngine,
+    [string]$EvalPlusFixtures,
+    [string]$EvalPlusImage,
+    [string]$EvalPlusDistro,
+    [string]$BigCodeBenchImage,
+    [string]$LiveCodeBenchSource,
     [switch]$GetEngine,
     [switch]$StartOllama,
     [ValidateSet('auto','cuda','vulkan')][string]$Backend = 'auto',
@@ -71,4 +76,9 @@ if ($TemperatureFile) { $options += @('--temperature-file', $TemperatureFile) }
 if ($LanAddress) { $options += @('--lan-address', $LanAddress) }
 if ($LanSubnet) { $options += @('--lan-subnet', $LanSubnet) }
 if ($VulkanEngine) { $options += @('--vulkan-engine', $VulkanEngine) }
-& py -3 (Join-Path $PSScriptRoot 'benchmark_control.py') @options
+if ($EvalPlusFixtures) { $options += @('--evalplus-fixtures', $EvalPlusFixtures) }
+if ($EvalPlusImage) { $options += @('--evalplus-image', $EvalPlusImage) }
+if ($EvalPlusDistro) { $options += @('--evalplus-distro', $EvalPlusDistro) }
+if ($BigCodeBenchImage) { $options += @('--bigcodebench-image', $BigCodeBenchImage) }
+if ($LiveCodeBenchSource) { $options += @('--livecodebench-source', $LiveCodeBenchSource) }
+& py -3 -B (Join-Path $PSScriptRoot 'benchmark_control.py') @options

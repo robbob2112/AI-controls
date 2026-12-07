@@ -117,6 +117,10 @@ async function reports() {
   const builds = new Set(data.reports.filter(report => report.build).map(report => `${report.backend || "Engine"} · ${report.build}`));
   by("engine-history").replaceChildren(...[...builds].map(build => element("li", build)));
   const throughput = data.reports.filter(report => Number.isFinite(report.generation_rate) && report.generation_rate > 0);
+  const coding = data.reports.filter(report => Number.isFinite(report.pass_at_1));
+  by("coding-results").hidden = !coding.length;
+  by("coding-results-list").replaceChildren(...coding.map(report =>
+    element("li", `${report.suite} · ${host.format(report.pass_at_1)}% pass@1${report.subset ? " · subset" : ""}`)));
   const maximum = Math.max(1, ...throughput.map(report => report.generation_rate));
   by("throughput-bars").replaceChildren(...throughput.map(report => {
     const row = element("div", "");
@@ -143,9 +147,11 @@ async function reports() {
         download.href = link.href;
         download.download = report.file;
         notice.append(download);
-        const replay = element("a", "Review settings for replay");
-        replay.href = `/llama/benchmark-control?report=${encodeURIComponent(report.file)}`;
-        notice.append(" · ", replay);
+        if (report.status === "complete") {
+          const replay = element("a", "Review settings for replay");
+          replay.href = `/llama/benchmark-control?report=${encodeURIComponent(report.file)}`;
+          notice.append(" · ", replay);
+        }
         if (detail.local_job?.optimize && detail.scores?.stable) {
           const save = element("button", "Save winning settings for this model");
           save.type = "button";

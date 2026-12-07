@@ -22,7 +22,7 @@
       <label>Model<select id="model" required><option value="">Choose a model</option></select></label>
       <label>GPU<select id="gpu" aria-label="GPU"></select></label>
       <label>Backend<select id="backend" aria-label="Backend"></select></label>
-      <label>Test suite<select id="suite"><option>NormieBench</option></select></label>
+      <label>Test suite<select id="suite"><option value="normiebench">NormieBench</option></select></label>
       <label>Queue placement <select id="placement"><option value="now">Next available</option>
         <option value="start">Start of queue</option><option value="end">End of queue</option></select></label>
       <label>Earliest start <input id="earliest" type="datetime-local"></label>
@@ -47,6 +47,14 @@
           <button id="reference" type="button" disabled>Use reference values</button></div>
       </form>
     </details>
+    <div class="grid" id="coding-settings" hidden>
+      <label>Context <input id="coding-context" type="number" value="8192" min="512" max="65536"></label>
+      <label>Generation token limit <input id="coding-tokens" type="number" value="1024" min="1" max="8192"></label>
+      <label>Temperature <input id="coding-temperature" type="number" value="0" min="0" max="2" step="any"></label>
+      <label>Seed <input id="coding-seed" type="number" value="42" min="0" max="2147483647"></label>
+      <label>Task limit <input id="coding-limit" type="number" value="0" min="0" max="1140"
+        title="Zero uses the full release; a smaller number is reported as a subset."></label>
+    </div>
     <label for="benchmark-json">Load benchmark JSON</label>
     <input id="benchmark-json" type="file" accept=".json,application/json">
     <p id="benchmark-import" role="status"></p>

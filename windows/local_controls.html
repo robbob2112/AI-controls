@@ -52,6 +52,7 @@
     <section><h2>Test history and software versions</h2><ul id="engine-history"></ul></section>
     <section><h2>One request at a time</h2><p>Generation tokens per second in saved NormieBench runs.</p>
       <div id="throughput-bars" class="benchmarkBars"></div></section>
+    <section id="coding-results" hidden><h2>AI accuracy benchmarks</h2><ul id="coding-results-list"></ul></section>
     <section id="normiebench-reports"><h2>NormieBench reports</h2>
       <p><a href="/llama/benchmark-control#normiebench">Choose a model or start a local run</a></p>
       <div class="table"><table><thead><tr><th>Report</th><th>Backend</th><th>Score</th><th>Time</th><th>Generation</th><th>Build</th></tr></thead>
@@ -65,9 +66,10 @@
         <label>Source <select id="catalog-source"><option value="ollama">Ollama catalog</option>
           <option value="hf">Hugging Face GGUF</option><option value="modelscope">ModelScope GGUF</option>
           <option value="github">GitHub release GGUF</option></select></label>
-        <label>Search <input id="catalog-query" maxlength="100" placeholder="e.g. Qwen or Gemma"></label>
+        <label>Search <input id="catalog-query" maxlength="100" placeholder="e.g. qwen* or *coder*"></label>
         <button type="submit">Search</button>
       </form>
+      <p class="muted">Use * to browse or match any text, and ? to match one character.</p>
       <button id="catalog-back" type="button" hidden>Back to search results</button>
       <details id="catalog-card" hidden><summary>Publisher description</summary><div id="catalog-description"></div></details>
       <p id="catalog-status" role="status"></p><ul id="catalog-results"></ul>
