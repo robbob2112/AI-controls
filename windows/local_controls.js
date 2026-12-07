@@ -69,14 +69,24 @@ async function status() {
       .map(value => element("td", value)));
     return row;
   }));
-  if (Date.now() - historyUpdated >= 30_000) {
+  if (!historyUpdated || (!by("history-end").value && !historyState.zoom && Date.now() - historyUpdated >= 30_000)) {
     await loadHistory();
   }
 }
 
+const historyState = {sensors: [], zoom: null, hidden: new Set(), hideLegends: false, drag: null, revision: 0};
+const graphColors = ["#75d5bf", "#e9ac78", "#83baf1", "#eb95ad", "#bfb0ea", "#b6ca78"];
+
 async function loadHistory() {
-  const {samples, sensors = []} = await api(`/api/history?hours=${by("history-window").value}`);
+  const revision = ++historyState.revision;
+  const hours = Number(by("history-window").value);
+  const end = by("history-end").value;
+  const age = end ? Math.max(0, (Date.now() - new Date(end).getTime()) / 3_600_000) : 0;
+  const requested = [1, 6, 24, 168].find(value => value >= age + hours) || 168;
+  const {samples, sensors = []} = await api("/api/history?hours=" + requested);
+  if (revision !== historyState.revision) return;
   historySamples = samples;
+  historyState.sensors = sensors;
   const menu = by("history-reading");
   const selected = menu.value;
   menu.querySelector("optgroup")?.remove();
@@ -84,62 +94,204 @@ async function loadHistory() {
     const group = document.createElement("optgroup");
     group.label = "Hardware monitor sensors";
     group.append(...sensors.map(sensor => new Option(
-      `${sensor.name} · ${sensor.device} · ${sensorUnits[sensor.type] || sensor.type}`, sensor.key)));
+      sensor.name + " · " + sensor.device + " · " + (sensorUnits[sensor.type] || sensor.type), sensor.key)));
     menu.append(group);
   }
-  menu.value = [...menu.options].some(option => option.value === selected) ? selected : "temperature";
+  menu.value = Array.from(menu.options).some(option => option.value === selected) ? selected : "temperature";
   historyUpdated = Date.now();
-  drawTemperatures();
+  if (!historyState.drag) renderHistory();
 }
 
-function drawTemperatures() {
-  const canvas = by("gpu-history");
-  const scale = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(scale, scale);
-  const metric = by("history-reading").value;
-  const readings = historySamples.filter(sample => Number.isFinite(sample[metric]));
-  const temperatures = readings.map(sample => sample[metric] / (metric === "gpu_used_bytes" ? 1024 ** 3 : 1));
-  const label = by("history-reading").selectedOptions[0].textContent;
-  by("reading-title").textContent = label;
-  by("temperature-note").textContent = readings.length ? `Latest reading: ${host.format(temperatures.at(-1))} ${label.split(" · ").at(-1)}`
-    : "No readings available for this selection.";
-  if (!temperatures.length || width < 50) return;
-  const low = Math.min(...temperatures);
-  const high = Math.max(...temperatures);
-  const step = 10 ** Math.floor(Math.log10(Math.max(high - low, Math.abs(high) * 0.05, 0.01)));
-  const min = Math.floor((low - step / 2) / step) * step;
-  const max = Math.ceil((high + step / 2) / step) * step;
-  const plotHeight = height - 24;
-  const start = readings[0].timestamp;
-  const x = index => 42 + (width - 52) * (readings[index].timestamp - start) / Math.max(1, readings.at(-1).timestamp - start);
-  const y = degrees => 8 + (max - degrees) * plotHeight / (max - min);
-  ctx.font = "12px system-ui";
-  ctx.fillStyle = "#aab9c8";
-  ctx.strokeStyle = "#2d3e4e";
-  for (const degrees of [min, (min + max) / 2, max]) {
-    ctx.fillText(host.format(degrees), 4, y(degrees) + 4);
-    ctx.beginPath();
-    ctx.moveTo(40, y(degrees));
-    ctx.lineTo(width - 8, y(degrees));
-    ctx.stroke();
+function renderHistory() {
+  const requestedEnd = by("history-end").value;
+  const end = requestedEnd ? new Date(requestedEnd).getTime() / 1000 : Date.now() / 1000;
+  const hours = Number(by("history-window").value);
+  const [from, to] = historyState.zoom || [end - hours * 3600, end];
+  const samples = historySamples.filter(sample => sample.timestamp >= from && sample.timestamp <= to);
+  const span = [from, to];
+  const formatTime = stamp => new Date(stamp * 1000).toLocaleString();
+  const mode = by("alien-history-mode");
+  const following = !requestedEnd && !historyState.zoom;
+  mode.textContent = following ? "Following live hardware readings" : "Viewing a selected time window";
+  mode.classList.toggle("following", following);
+  by("alien-history-range").textContent = formatTime(from) + " – " + formatTime(to);
+  by("history-reset").hidden = !historyState.zoom;
+
+  const cpu = historyState.sensors.find(sensor => /^\/(?:intel|amd)cpu\//i.test(sensor.device)
+    && sensor.type === "Temperature" && /^CPU Package$/i.test(sensor.name));
+  const sensorSeries = (type, pattern) => historyState.sensors
+    .filter(sensor => sensor.type === type && pattern.test(sensor.device))
+    .map(sensor => [sensor.key, sensor.name + " · " + sensor.device]);
+  const definitions = [
+    ["GPU temperatures", "°C", [["temperature", "Primary GPU"], ...sensorSeries("Temperature", /gpu-intel-integrated/i)]],
+    ["CPU temperatures", "°C", [...(cpu ? [[cpu.key, cpu.name]] : []), ["cpu_temperature", "Hottest CPU sensor"]]],
+    ["GPU activity and fans", "%", [["gpu_load_percent", "GPU load"], ["gpu_fan_percent", "GPU fan"]]],
+    ["System usage", "%", [["cpu_load", "CPU usage"], ["ram_percent", "Memory usage"]]],
+    ["Power", "W", [["gpu_watts", "Primary GPU"],
+      ...sensorSeries("Power", /^\/(?:intel|amd)cpu\//i).filter(([, label]) => /^CPU Package\b/i.test(label))]],
+    ["GPU memory", "GiB", [["gpu_used_bytes", "VRAM used", 1024 ** 3]]],
+    ["Drive temperatures", "°C", sensorSeries("Temperature", /^\/(?:hdd|ssd|nvme|storage)(?:\/|$)/i)],
+    ["Motherboard temperatures", "°C", sensorSeries("Temperature", /^\/(?:lpc|mainboard|motherboard)(?:\/|$)/i)],
+    ["Physical fans", "RPM", sensorSeries("Fan", /^\//)],
+  ];
+
+  by("alien-history-plots").replaceChildren(...definitions.map(([title, unit, series]) =>
+    historyChart(title, unit, series, samples, span)).filter(Boolean));
+  const selector = by("history-reading");
+  const [name, ...unitParts] = selector.selectedOptions[0].textContent.split(" · ");
+  const key = selector.value;
+  const unit = unitParts.at(-1) || "";
+  const selected = historyChart(name, unit, [[key, name, key === "gpu_used_bytes" ? 1024 ** 3 : 1]],
+    samples, span, true);
+  by("alien-selected-plot").replaceChildren(selected);
+}
+
+function historyChart(title, unit, definitions, samples, [from, to], always = false) {
+  const lines = definitions.map(([key, name, divisor = 1], index) => ({
+    key, name, divisor, color: graphColors[index % graphColors.length],
+    values: samples.filter(sample => Number.isFinite(sample[key])),
+  })).filter(line => line.values.length);
+  if (!lines.length && !always) return null;
+  const card = element("article", "");
+  card.className = "hardware-chart";
+  card.append(element("h3", title + (unit ? " · " + unit : "")));
+  if (!lines.length) {
+    card.append(element("p", "No readings in this time window."));
+    return card;
   }
-  ctx.strokeStyle = "#72d3be";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  temperatures.forEach((value, index) => index ? ctx.lineTo(x(index), y(value)) : ctx.moveTo(x(index), y(value)));
-  ctx.stroke();
-  const last = temperatures.length - 1;
-  ctx.fillStyle = "#72d3be";
-  ctx.beginPath();
-  ctx.arc(x(last), y(temperatures[last]), 3, 0, Math.PI * 2);
-  ctx.fill();
-}
 
+  const legend = element("div", "");
+  legend.className = "legend";
+  legend.hidden = always || historyState.hideLegends;
+  const canvas = element("canvas", "");
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", title + " history in " + unit);
+  const summary = element("p", "");
+  summary.className = "chartTooltip";
+  card.append(legend, canvas, summary);
+  let pointer = null;
+  let bounds = {left: 47, right: 47};
+  const value = (sample, line) => sample[line.key] / line.divisor;
+
+  function draw() {
+    const scale = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const context = canvas.getContext("2d");
+    context.scale(scale, scale);
+    const visible = lines.filter(line => always || !historyState.hidden.has(line.key));
+    if (!visible.length) { summary.textContent = "Select a legend entry to show its line."; return; }
+    let low = Infinity;
+    let high = -Infinity;
+    for (const line of visible) for (const sample of line.values) {
+      low = Math.min(low, value(sample, line));
+      high = Math.max(high, value(sample, line));
+    }
+    const padding = Math.max((high - low) * 0.1, Math.abs(high) * 0.02, 0.1);
+    low -= padding;
+    high += padding;
+    bounds = {left: 47, right: Math.max(48, width - 12)};
+    const x = stamp => bounds.left + (stamp - from) / Math.max(1, to - from) * (bounds.right - bounds.left);
+    const y = reading => 9 + (high - reading) / (high - low) * (height - 36);
+    context.font = "12px system-ui";
+    context.fillStyle = "#aab9c8";
+    context.strokeStyle = "#2d3e4e";
+    for (const tick of [low, (low + high) / 2, high]) {
+      context.fillText(host.format(tick), 3, y(tick) + 4);
+      context.beginPath();
+      context.moveTo(bounds.left, y(tick));
+      context.lineTo(bounds.right, y(tick));
+      context.stroke();
+    }
+    for (const fraction of [0, 0.5, 1]) {
+      const label = new Date((from + (to - from) * fraction) * 1000)
+        .toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+      context.textAlign = ["left", "center", "right"][fraction * 2];
+      context.fillText(label, x(from + (to - from) * fraction), height - 5);
+    }
+    for (const line of visible) {
+      context.strokeStyle = line.color;
+      context.fillStyle = line.color;
+      context.beginPath();
+      line.values.forEach((sample, index) => {
+        const previous = line.values[index - 1];
+        const method = previous && sample.timestamp - previous.timestamp <= 125 ? "lineTo" : "moveTo";
+        context[method](x(sample.timestamp), y(value(sample, line)));
+      });
+      context.lineWidth = 1.6;
+      context.stroke();
+      const last = line.values.at(-1);
+      context.beginPath();
+      context.arc(x(last.timestamp), y(value(last, line)), 2.5, 0, Math.PI * 2);
+      context.fill();
+    }
+    if (historyState.drag?.canvas === canvas) {
+      const left = x(Math.min(historyState.drag.from, pointer));
+      const right = x(Math.max(historyState.drag.from, pointer));
+      context.fillStyle = "#668bc366";
+      context.fillRect(left, 8, right - left, height - 30);
+    } else if (pointer != null) {
+      context.strokeStyle = "#aab9c8";
+      context.lineWidth = 1;
+      context.beginPath();
+      context.moveTo(x(pointer), 8);
+      context.lineTo(x(pointer), height - 25);
+      context.stroke();
+    }
+    summary.textContent = visible.map(line => {
+      const sample = pointer == null ? line.values.at(-1) : line.values.reduce((best, item) =>
+        Math.abs(item.timestamp - pointer) < Math.abs(best.timestamp - pointer) ? item : best);
+      return line.name + " " + host.format(value(sample, line)) + " " + unit
+        + " at " + new Date(sample.timestamp * 1000).toLocaleTimeString();
+    }).join(" · ");
+  }
+
+  function pointerTime(event) {
+    const pixel = event.clientX - canvas.getBoundingClientRect().left;
+    const fraction = Math.max(0, Math.min(1, (pixel - bounds.left) / (bounds.right - bounds.left)));
+    return from + fraction * (to - from);
+  }
+  canvas.onpointerdown = event => {
+    if (event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    pointer = pointerTime(event);
+    historyState.drag = {canvas, from: pointer};
+    draw();
+  };
+  canvas.onpointermove = event => { pointer = pointerTime(event); draw(); };
+  canvas.onpointerleave = () => { if (!historyState.drag) { pointer = null; draw(); } };
+  canvas.onpointercancel = () => { historyState.drag = null; pointer = null; draw(); };
+  canvas.onpointerup = event => {
+    if (historyState.drag?.canvas !== canvas) return;
+    const start = historyState.drag.from;
+    const finish = pointerTime(event);
+    historyState.drag = null;
+    if (Math.abs(finish - start) >= Math.max(60, (to - from) * 0.015)) {
+      historyState.zoom = [Math.min(start, finish), Math.max(start, finish)];
+      renderHistory();
+    } else {
+      draw();
+    }
+  };
+  for (const line of lines) {
+    const button = element("button", line.name);
+    button.type = "button";
+    button.style.borderColor = line.color;
+    button.setAttribute("aria-pressed", String(!historyState.hidden.has(line.key)));
+    button.onclick = () => {
+      if (historyState.hidden.has(line.key)) historyState.hidden.delete(line.key);
+      else historyState.hidden.add(line.key);
+      button.setAttribute("aria-pressed", String(!historyState.hidden.has(line.key)));
+      draw();
+    };
+    legend.append(button);
+  }
+  requestAnimationFrame(draw);
+  return card;
+}
 async function reports() {
   const data = await api("/api/results");
   if (!data.reports.length) notice.textContent = "No local reports yet.";
@@ -652,16 +804,32 @@ if (page === "status") {
     historyUpdated = 0;
     status().catch(error => { notice.textContent = error.message; });
   };
-  by("history-window").onchange = () => loadHistory().catch(error => { notice.textContent = error.message; });
-  by("history-reading").onchange = drawTemperatures;
+  const reloadHistory = () => {
+    historyState.zoom = null;
+    loadHistory().catch(error => { notice.textContent = error.message; });
+  };
+  by("history-window").onchange = reloadHistory;
+  by("history-end").onchange = reloadHistory;
+  by("history-reading").onchange = renderHistory;
+  by("history-reset").onclick = reloadHistory;
+  by("history-live").onclick = () => {
+    by("history-end").value = "";
+    reloadHistory();
+  };
+  by("history-legends").onclick = () => {
+    historyState.hideLegends = !historyState.hideLegends;
+    by("history-legends").textContent = historyState.hideLegends ? "Show legends" : "Hide legends";
+    by("history-legends").setAttribute("aria-pressed", String(historyState.hideLegends));
+    renderHistory();
+  };
   for (const [id, change] of [["status-smaller", -1], ["status-larger", 1]]) {
     by(id).onclick = () => {
       const root = document.documentElement;
       const size = parseFloat(getComputedStyle(root).fontSize);
       root.style.fontSize = `${Math.min(24, Math.max(13, size + change))}px`;
-      drawTemperatures();
+      renderHistory();
     };
   }
-  window.addEventListener("resize", drawTemperatures);
+  window.addEventListener("resize", renderHistory);
   setInterval(() => status().catch(() => {}), 10000);
 }
