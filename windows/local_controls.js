@@ -292,68 +292,171 @@ function historyChart(title, unit, definitions, samples, [from, to], always = fa
   requestAnimationFrame(draw);
   return card;
 }
+const resultOutcomes = {complete: "Completed", failed: "Failed", stopped: "Stopped"};
+const reportDate = new Intl.DateTimeFormat(undefined, {dateStyle: "full"});
+const reportTime = new Intl.DateTimeFormat(undefined, {timeStyle: "short"});
+
+function reportMeasurement(value, unit = "") {
+  return Number.isFinite(value) ? host.format(value) + (unit ? " " + unit : "") : "—";
+}
+
+function failureSummary(error) {
+  if (!error) return "Open the report for diagnostics.";
+  const lines = error.split("\n").map(line => line.trim()).filter(Boolean);
+  const cause = lines.findLast(line => /^(?:RuntimeError|ValueError|TimeoutError|OSError):/.test(line));
+  return (cause ? cause.replace(/^\w+:\s*/, "") : lines[0]).slice(0, 300);
+}
+
+async function openBenchmarkReport(report) {
+  const url = "/reports/" + encodeURIComponent(report.file);
+  try {
+    const detail = await api(url);
+    const pane = by("report-detail");
+    const status = resultOutcomes[report.status] || report.status;
+    pane.replaceChildren(element("h2", report.suite), element("p", [status, report.model,
+      report.backend?.toUpperCase(), report.build, new Date(report.time).toLocaleString()].filter(Boolean).join(" · ")));
+    if (detail.local_error) {
+      pane.append(element("h3", "Failure reason"), element("pre", detail.local_error));
+    } else if (detail.scores) {
+      const scores = detail.scores;
+      pane.append(element("h3", "Performance"), element("p", [
+        "Score " + reportMeasurement(scores.score),
+        reportMeasurement(scores.generation_tokens_per_second, "t/s generation"),
+        reportMeasurement(scores.prompt_tokens_per_second, "t/s prompt processing"),
+        reportMeasurement(scores.basket_seconds, "s"),
+      ].join(" · ")));
+    } else if (Number.isFinite(detail.scored)) {
+      pane.append(element("h3", "Accuracy"), element("p", detail.passed + " of " + detail.scored
+        + " passed · " + reportMeasurement(detail.pass_at_1, "% pass@1")));
+    }
+    if (report.flags?.length) pane.append(element("p", "Settings · " + report.flags.join(" ")));
+
+    const actions = element("div", "");
+    actions.className = "actions report-actions";
+    const download = element("a", "Download JSON");
+    download.href = url;
+    download.download = report.file;
+    actions.append(download);
+    if (report.status === "complete") {
+      const replay = element("a", "Review settings for replay");
+      replay.href = "/llama/benchmark-control?report=" + encodeURIComponent(report.file);
+      actions.append(replay);
+    }
+    if (detail.local_job?.optimize && detail.scores?.stable) {
+      const save = element("button", "Save winning settings for this model");
+      save.type = "button";
+      save.onclick = async () => {
+        try {
+          await api("/api/save-report", {report: report.file});
+          save.replaceWith(element("span", "Settings saved."));
+        } catch (error) { notice.textContent = error.message; }
+      };
+      actions.append(save);
+    }
+    const json = element("details", "");
+    json.append(element("summary", "Raw report JSON"), element("pre", JSON.stringify(detail, null, 2)));
+    pane.append(actions, json);
+    pane.hidden = false;
+    pane.focus();
+  } catch (error) { notice.textContent = error.message; }
+}
+
+function resultRow(report) {
+  const row = element("tr", "");
+  row.id = report.file;
+  const title = element("a", report.suite);
+  title.href = "#" + report.file;
+  title.onclick = event => {
+    event.preventDefault();
+    history.replaceState(null, "", "#" + report.file);
+    openBenchmarkReport(report);
+  };
+  const trial = element("td", "");
+  trial.append(title);
+  if (report.model) trial.append(element("small", report.model));
+  const outcome = element("td", resultOutcomes[report.status] || report.status);
+  if (report.status !== "complete") {
+    outcome.className = "report-failure";
+    outcome.append(element("small", failureSummary(report.error)));
+  } else if (report.stable === false) {
+    outcome.append(element("small", "Unstable result"));
+  }
+  const score = Number.isFinite(report.pass_at_1) ? reportMeasurement(report.pass_at_1, "% pass@1")
+    : reportMeasurement(report.score);
+  row.append(element("td", reportTime.format(new Date(report.time))), trial, outcome,
+    element("td", [report.backend?.toUpperCase(), report.device, report.build].filter(Boolean).join(" · ") || "—"),
+    element("td", score), element("td", reportMeasurement(report.generation_rate, "t/s")));
+  return row;
+}
+
 async function reports() {
-  const data = await api("/api/results");
-  if (!data.reports.length) notice.textContent = "No local reports yet.";
-  const builds = new Set(data.reports.filter(report => report.build).map(report => `${report.backend || "Engine"} · ${report.build}`));
-  by("engine-history").replaceChildren(...[...builds].map(build => element("li", build)));
-  const throughput = data.reports.filter(report => Number.isFinite(report.generation_rate) && report.generation_rate > 0);
-  const coding = data.reports.filter(report => Number.isFinite(report.pass_at_1));
+  const {reports: runs} = await api("/api/results");
+  const target = runs.find(report => "#" + report.file === location.hash);
+  const counts = Object.entries(resultOutcomes).map(([value, name]) =>
+    runs.filter(report => report.status === value).length + " " + name.toLowerCase());
+  by("benchmark-summary").textContent = runs.length ? counts.join(" · ") : "No local reports yet.";
+  const filter = by("report-filter");
+  function showHistory() {
+    const groups = new Map();
+    for (const report of runs.filter(item => filter.value === "all" || item.status === filter.value)) {
+      const date = reportDate.format(new Date(report.time));
+      if (!groups.has(date)) groups.set(date, []);
+      groups.get(date).push(report);
+    }
+    const sections = Array.from(groups, ([date, reports], index) => {
+      const section = element("details", "");
+      section.className = "report-day";
+      section.open = index === 0 || reports.includes(target);
+      const failures = reports.filter(report => report.status !== "complete").length;
+      const summary = element("summary", date + " · " + reports.length + (reports.length === 1 ? " run" : " runs")
+        + (failures ? " · " + failures + " failed or stopped" : ""));
+      const table = document.createElement("table");
+      const heading = table.createTHead().insertRow();
+      for (const label of ["Time", "Benchmark and model", "Outcome", "Backend and build", "Score", "Generation"]) {
+        const cell = element("th", label);
+        cell.scope = "col";
+        heading.append(cell);
+      }
+      table.createTBody().append(...reports.map(resultRow));
+      const scroll = element("div", "");
+      scroll.className = "table";
+      scroll.append(table);
+      section.append(summary, scroll);
+      return section;
+    });
+    by("reports").replaceChildren(...(sections.length ? sections : [element("p", "No reports match this outcome.")]));
+  }
+  filter.onchange = showHistory;
+  showHistory();
+
+  const coding = runs.filter(report => report.status === "complete" && Number.isFinite(report.pass_at_1));
   by("coding-results").hidden = !coding.length;
-  by("coding-results-list").replaceChildren(...coding.map(report =>
-    element("li", `${report.suite} · ${host.format(report.pass_at_1)}% pass@1${report.subset ? " · subset" : ""}`)));
+  by("coding-results-list").replaceChildren(...coding.map(report => {
+    const row = document.createElement("tr");
+    const examples = Number.isFinite(report.scored) ? report.passed + " of " + report.scored : "—";
+    row.append(...[report.model || "—", report.backend?.toUpperCase() || "—",
+      report.suite + (report.subset ? " · subset" : ""), reportMeasurement(report.pass_at_1, "%"),
+      examples].map(value => element("td", value)));
+    return row;
+  }));
+  const throughput = runs.filter(report => report.status === "complete" && report.suite === "NormieBench"
+    && report.stable !== false && Number.isFinite(report.generation_rate) && report.generation_rate > 0);
+  by("throughput-results").hidden = !throughput.length;
   const maximum = Math.max(1, ...throughput.map(report => report.generation_rate));
   by("throughput-bars").replaceChildren(...throughput.map(report => {
     const row = element("div", "");
     row.className = "throughput-row";
+    const label = [report.model, report.backend?.toUpperCase(), report.build, reportTime.format(new Date(report.time))]
+      .filter(Boolean).join(" · ");
     const bar = document.createElement("meter");
     bar.max = maximum;
     bar.value = report.generation_rate;
-    bar.setAttribute("aria-label", `${report.file} generation tokens per second`);
-    row.append(element("span", report.file), bar, element("strong", `${host.format(report.generation_rate)} t/s`));
+    bar.setAttribute("aria-label", label + " generation tokens per second");
+    row.append(element("span", label), bar, element("strong", reportMeasurement(report.generation_rate, "t/s")));
     return row;
   }));
-  by("reports").replaceChildren(...data.reports.map(report => {
-    const row = document.createElement("tr");
-    const link = element("a", report.file);
-    link.href = `/reports/${encodeURIComponent(report.file)}`;
-    link.onclick = async event => {
-      event.preventDefault();
-      try {
-        const detail = await api(link.href);
-        by("report-detail").hidden = false;
-        by("report-detail").textContent = JSON.stringify(detail, null, 2);
-        notice.replaceChildren(element("span", "Viewing report. "));
-        const download = element("a", "Download JSON");
-        download.href = link.href;
-        download.download = report.file;
-        notice.append(download);
-        if (report.status === "complete") {
-          const replay = element("a", "Review settings for replay");
-          replay.href = `/llama/benchmark-control?report=${encodeURIComponent(report.file)}`;
-          notice.append(" · ", replay);
-        }
-        if (detail.local_job?.optimize && detail.scores?.stable) {
-          const save = element("button", "Save winning settings for this model");
-          save.type = "button";
-          save.onclick = async () => {
-            try {
-              await api("/api/save-report", {report: report.file});
-              save.replaceWith(element("span", "Settings saved."));
-            } catch (error) { notice.textContent = error.message; }
-          };
-          notice.append(" · ", save);
-        }
-      } catch (error) { notice.textContent = error.message; }
-    };
-    const cell = document.createElement("td");
-    cell.append(link);
-    row.append(cell, ...[report.backend || "—", report.score ?? "—", report.seconds ?? "—",
-      report.generation_rate ?? "—", report.build || "—"].map(value => element("td", value)));
-    return row;
-  }));
+  if (target) await openBenchmarkReport(target);
 }
-
 function fillPreset() {
   const name = by("model").value;
   const loaded = modelState.loaded.find(item => item.name === name);

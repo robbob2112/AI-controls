@@ -92,6 +92,10 @@ or leave it at zero for the full release. Subset scores are marked in Results.
 To make BigCodeBench Instruct available, place the verified v0.1.4 Instruct fixture in the same directory
 as `bigcodebench-v0.1.4.jsonl.gz` and pass the official grader's immutable reference with `-BigCodeBenchImage`
 or `--bigcodebench-image`. The expected fixture digest is recorded in `windows/standardized.py`.
+Runs that include BigCodeBench/101 also need the [CMU Boston data file](https://lib.stat.cmu.edu/datasets/boston)
+saved as `bigcodebench-boston.txt` in that directory. Its pinned SHA-256 is
+`1df1f5ccfcd1cb9e8f9eaa2c871bb3355eafdde755267bcd593f817b21b92a7b`.
+The offline grader uses these same bytes for the reference and the model answer for this case.
 
 For LiveCodeBench, place `test.jsonl` and `test2.jsonl` through `test6.jsonl` from the pinned
 [code-generation dataset revision](https://huggingface.co/datasets/livecodebench/code_generation_lite/tree/0fe84c3912ea0c4d4a78037083943e8f0c4dd505)

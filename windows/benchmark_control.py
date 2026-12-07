@@ -285,6 +285,8 @@ class Benchmarks:
                 report = self.evalplus.run(options.reports, suite, path, engine, device, job["flags"], options.threads,
                                            job["coding_settings"], monitor, progress)
             report["local_job"] = {key: job[key] for key in ("label", "optimize", "flags", "cooldown")}
+            if job["model"].startswith("ollama:"):
+                report["local_job"]["model_name"] = job["model"].removeprefix("ollama:")
             report["local_job"]["suite"] = suite
             report["local_job"].update(engine_build=build_id, engine_label=label)
             saved = cuda_benchmark.save(options.reports, report)
@@ -303,9 +305,12 @@ class Benchmarks:
                 self.current.update(status="complete", message="Report saved locally")
         except (OSError, ValueError, RuntimeError, SubprocessError, KeyError, TypeError) as error:
             failed = "stopped" if self.stopping.is_set() else "failed"
-            details = {"status": failed, "backend": backend, "model": job["label"],
+            model = job["model"].removeprefix("ollama:") if job["model"].startswith("ollama:") else job["label"]
+            details = {"status": failed, "backend": backend, "model": model,
+                       "created_at_unix": time.time(), "engine": job.get("engine_label"),
                        "suite": standardized.SUITES[suite][0] if suite in standardized.SUITES else "NormieBench",
-                       "local_error": str(error), "publication": "local-only"}
+                       "local_error": str(error), "publication": "local-only",
+                       "local_job": {"label": model, "flags": job.get("flags", [])}}
             try:
                 path = cuda_benchmark.save(options.reports, details, f"normiebench-{failed}-{job['id']}.json")
                 details["report"] = path.name

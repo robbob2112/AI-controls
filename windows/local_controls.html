@@ -63,16 +63,26 @@
   </section>
   <section id="results" hidden>
     <header class="dashboard-heading"><div><p class="eyebrow">LIVE MODEL TESTING</p><h1>AI benchmarks</h1>
-      <p>Test history and software versions</p></div></header>
-    <section><h2>Test history and software versions</h2><ul id="engine-history"></ul></section>
-    <section><h2>One request at a time</h2><p>Generation tokens per second in saved NormieBench runs.</p>
-      <div id="throughput-bars" class="benchmarkBars"></div></section>
-    <section id="coding-results" hidden><h2>AI accuracy benchmarks</h2><ul id="coding-results-list"></ul></section>
-    <section id="normiebench-reports"><h2>NormieBench reports</h2>
-      <p><a href="/llama/benchmark-control#normiebench">Choose a model or start a local run</a></p>
-      <div class="table"><table><thead><tr><th>Report</th><th>Backend</th><th>Score</th><th>Time</th><th>Generation</th><th>Build</th></tr></thead>
-        <tbody id="reports"></tbody></table></div><pre id="report-detail" hidden></pre>
+      <p>Results measured on this host.</p></div></header>
+    <section id="normiebench-reports" aria-labelledby="benchmark-history-title">
+      <div class="toolbar"><div><h2 id="benchmark-history-title">Test history and software versions</h2>
+        <p id="benchmark-summary" role="status">Loading results…</p></div>
+        <label>Outcome <select id="report-filter"><option value="all">All outcomes</option>
+          <option value="complete">Completed</option><option value="failed">Failed</option><option value="stopped">Stopped</option>
+        </select></label></div>
+      <div id="reports"></div>
     </section>
+    <details class="results-section" id="coding-results">
+      <summary>AI accuracy benchmarks</summary>
+      <p>Small subsets are screening tests.</p>
+      <div class="table"><table><thead><tr><th>Model</th><th>Backend</th><th>Benchmark</th><th>Pass@1</th><th>Examples</th></tr></thead>
+        <tbody id="coding-results-list"></tbody></table></div>
+    </details>
+    <details class="results-section" id="throughput-results">
+      <summary>One request at a time</summary>
+      <p>Generation tokens per second in saved NormieBench runs.</p><div id="throughput-bars" class="benchmarkBars"></div>
+    </details>
+    <article id="report-detail" tabindex="-1" hidden></article>
   </section>
   <section id="models" hidden>
     <h1>Model Control</h1>

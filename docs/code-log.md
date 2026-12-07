@@ -1,5 +1,10 @@
 # Development log
 
+## 2026-12-07 — Alien benchmark results
+
+- Grouped Results by date with outcome filters, visible failure reasons, and report details and downloads.
+- Added a pinned offline data fixture for BigCodeBench/101 and kept its original reference and assertions.
+
 ## 2026-11-25
 
 - Started public AI Controls versioning at 1.0. Increment the version in the same commit as each subsequent change published to GitHub main, including documentation changes. Increment the minor number by default (1.1, 1.2, and so on). Tag the published commit with the matching version prefixed by v and verify the private Gitea pull mirror has the updated main commit.

@@ -222,21 +222,34 @@ def results(folder):
     for path in sorted(folder.glob("normiebench-*.json"), key=lambda path: path.stat().st_mtime, reverse=True):
         try:
             report = json.loads(report_path(folder, path.name).read_text(encoding="utf-8-sig"))
-            score = report.get("scores", {})
+            score = report.get("scores") or {}
+            job = report.get("local_job") or {}
+            software = report.get("software") or {}
+            hardware = report.get("hardware") or {}
+            model_files = software.get("model_files") or []
+            stamp = report.get("created_at_unix")
+            recorded_at = datetime.fromtimestamp(
+                stamp if isinstance(stamp, (int, float)) and math.isfinite(stamp) else path.stat().st_mtime, timezone.utc)
             records.append({"file": path.name, "backend": report.get("backend", ""),
-                            "time": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+                            "time": recorded_at.isoformat(),
                             "status": report.get("status", "complete"),
+                            "model": job.get("model_name") or report.get("model") or job.get("label") or (
+                                model_files[0].get("filename") if model_files else None),
+                            "device": report.get("requested_device") or hardware.get("gpu_name"),
+                            "error": report.get("local_error"),
                             "score": score.get("score"), "seconds": score.get("basket_seconds"),
                             "generation_rate": score.get("generation_tokens_per_second") or report.get("speed", {}).get(
                                 "generation_tokens_per_second"),
                             "prompt_rate": score.get("prompt_tokens_per_second"),
                             "suite": report.get("suite", "NormieBench"), "pass_at_1": report.get("pass_at_1"),
+                            "passed": report.get("passed"), "scored": report.get("scored"),
                             "subset": report.get("subset", False),
-                            "stable": score.get("stable"), "build": report.get("software", {}).get("build_commit") or report.get("engine"),
-                            "flags": report.get("local_sweep", {}).get("flags", [])})
-        except (OSError, ValueError, TypeError):
+                            "stable": score.get("stable"), "build": software.get("llama_cpp_tag")
+                                or software.get("build_commit") or job.get("engine_label") or report.get("engine"),
+                            "flags": (report.get("local_sweep") or {}).get("flags") or job.get("flags", [])})
+        except (AttributeError, OSError, OverflowError, ValueError, TypeError):
             continue
-    return {"reports": records}
+    return {"reports": sorted(records, key=lambda record: record["time"], reverse=True)}
 
 
 def temperature_file(path):

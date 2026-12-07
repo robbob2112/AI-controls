@@ -1,5 +1,7 @@
 """Run inside the pinned offline EvalPlus container, with only one trial mounted."""
 
+from contextlib import nullcontext
+from email.message import Message
 import json
 from decimal import Decimal
 from importlib import import_module
@@ -9,6 +11,9 @@ import re
 from statistics import median
 import subprocess
 import sys
+from unittest.mock import patch
+from urllib.request import urlopen
+from urllib.response import addinfourl
 
 def evalplus(dataset, version, subset, responses):
     from evalplus.sanitize import sanitize
@@ -33,6 +38,13 @@ def evalplus(dataset, version, subset, responses):
     return sum(row["base_status"] == "pass" and row["plus_status"] == "pass" for row in scored), len(scored)
 
 
+def boston_urlopen(request, *args, **kwargs):
+    url = request if isinstance(request, str) else request.full_url
+    if url in ("http://lib.stat.cmu.edu/datasets/boston", "https://lib.stat.cmu.edu/datasets/boston"):
+        return addinfourl(Path("/boston-data").open("rb"), Message(), url, 200)
+    return urlopen(request, *args, **kwargs)
+
+
 def bigcodebench(responses):
     from bigcodebench.eval import PASS, untrusted_check
     from bigcodebench.sanitize import sanitize
@@ -45,11 +57,15 @@ def bigcodebench(responses):
                 raise ValueError("BigCodeBench task and answer IDs differ")
             limits = (8 * 1024, 8 * 1024, 10)
             reference = task["complete_prompt"] + "\n" + task["canonical_solution"]
-            status, _ = untrusted_check(reference, task["test"], task["entry_point"], *limits)
-            if status != PASS:
-                raise RuntimeError(f"BigCodeBench reference failed on {task['task_id']}")
-            solution = sanitize(record["solution"], task["entry_point"])
-            status, _ = untrusted_check(solution, task["test"], task["entry_point"], *limits)
+            fixture = patch("urllib.request.urlopen", boston_urlopen) if task["task_id"] == "BigCodeBench/101" else nullcontext()
+            with fixture:
+                status, failures = untrusted_check(reference, task["test"], task["entry_point"], *limits)
+                if status != PASS:
+                    trace = next(iter(failures.values()), "") if isinstance(failures, dict) else ""
+                    reason = str(trace).strip().splitlines()[-1:] or [str(status)]
+                    raise RuntimeError(f"BigCodeBench reference failed on {task['task_id']}: {reason[0][:300]}")
+                solution = sanitize(record["solution"], task["entry_point"])
+                status, _ = untrusted_check(solution, task["test"], task["entry_point"], *limits)
             passed += status == PASS
     return passed, len(responses)
 

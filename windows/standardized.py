@@ -31,6 +31,8 @@ SUITES = {
     **{key: (name, version, None, count, None) for key, (name, version, count) in local_workloads.PROFILES.items()},
 }
 LIVE_COMMIT = "28fef95ea8c9f7a547c8329f2cd3d32b92c1fa24"
+BIGCODE_BOSTON_TASK = "BigCodeBench/101"
+BIGCODE_BOSTON_SHA256 = "1df1f5ccfcd1cb9e8f9eaa2c871bb3355eafdde755267bcd593f817b21b92a7b"
 LIVE_FILES = {
     "test.jsonl": "2bd02b38beb48e8c46b5b9987095d999ff38cd8efc255ea5d58974317c48f63f",
     "test2.jsonl": "095df7c5daf15f882c51a9deb84085cff1e073495a5dbcf95015a564d485f3a3",
@@ -169,7 +171,7 @@ class EvalPlus:
         return subprocess.check_output(["wsl.exe", "--distribution", self.distro, "--exec", "wslpath",
                                         "-a", directory.as_posix()], text=True, timeout=10, creationflags=NO_WINDOW).strip()
 
-    def grade(self, trial, suite, version, subset, stop):
+    def grade(self, trial, suite, version, subset, stop, *, boston_fixture=None):
         identifier = "ai-controls-evalplus-" + uuid4().hex[:16]
         identity = "65534:65534" if os.name == "nt" else f"{os.getuid()}:{os.getgid()}"
         command = [*self.docker, "run", "--rm", "--name", identifier, "--pull=never",
@@ -181,6 +183,8 @@ class EvalPlus:
         if suite == "livecodebench":
             command += ["--volume", f"{self.mount_path(self.live_source / 'lcb_runner')}:/official/lcb_runner:ro",
                         "--volume", f"{self.mount_path(self.live_data)}:/dataset:ro", "--env=PYTHONPATH=/official"]
+        if boston_fixture is not None:
+            command += ["--mount", f"type=bind,source={self.mount_path(boston_fixture)},target=/boston-data,readonly"]
         command += ["--entrypoint=python3", self.bigcode_image if suite == "bigcodebench" else self.image,
                     "grade.py", suite, version, str(subset).lower()]
         with (trial / "evaluation.log").open("wb") as log:
@@ -208,6 +212,7 @@ class EvalPlus:
             raise ValueError("A matching llama-server is required for this coding suite")
         with tempfile.TemporaryDirectory(prefix="coding-suite-", dir=reports) as temporary:
             trial = Path(temporary).resolve()
+            boston_fixture = None
             fixtures = trial / "cache" / "evalplus"
             fixtures.mkdir(parents=True)
             if suite in local_workloads.PROFILES:
@@ -218,18 +223,24 @@ class EvalPlus:
             else:
                 dataset_file = trial / "dataset.jsonl" if suite == "bigcodebench" else fixtures / filename
                 tasks = self.dataset(suite, dataset_file)[:limit]
+                if suite == "bigcodebench" and any(task["task_id"] == BIGCODE_BOSTON_TASK for task in tasks):
+                    boston_fixture = self.fixtures / "bigcodebench-boston.txt"
+                    if (not boston_fixture.is_file()
+                            or hashlib.sha256(boston_fixture.read_bytes()).hexdigest() != BIGCODE_BOSTON_SHA256):
+                        raise ValueError("Install the checksum-verified CMU Boston data fixture for BigCodeBench/101")
             shutil.copyfile(Path(__file__).with_name("standardized_grade.py"), trial / "grade.py")
             with (trial / "responses.jsonl").open("w", encoding="utf-8") as stream:
                 self.generate(tasks, stream, server, model, device, flags, threads, config, monitor, progress,
                               duration=config["duration"] if suite == "timed" else None)
             progress("Grading generated answers in the offline container")
-            result = self.grade(trial, suite, version, limit != total, monitor.stop)
+            result = self.grade(trial, suite, version, limit != total, monitor.stop, boston_fixture=boston_fixture)
         scored = result["scored"]
         return {"runner": "AI Controls standardized coding benchmark", "suite": name, "dataset_version": version,
                 "model": model.name, "backend": device.rstrip("0123456789").lower(), "status": "complete",
                 "scored": scored, "passed": result["passed"], "pass_at_1": 100 * result["passed"] / scored if scored else None,
                 "subset": limit != total or (suite == "timed" and result.get("coverage", 0) < total),
                 "settings": config, "publication": "local-only",
+                **({"offline_fixtures": {BIGCODE_BOSTON_TASK: BIGCODE_BOSTON_SHA256}} if boston_fixture else {}),
                 **{key: result[key] for key in ("coverage", "quality", "speed", "completed_requests") if key in result}}
 
     @staticmethod
