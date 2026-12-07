@@ -132,6 +132,10 @@ On Linux Vulkan, pass `--backend vulkan --temperature-file /path/to/the/gpu/temp
 GPU’s `hwmon` sensor. The temperature should be in degrees Celsius or millidegrees Celsius. The Vulkan
 benchmark needs a configured sensor so it can enforce the temperature cutoff.
 
+When a benchmark reaches its GPU temperature cutoff, it stops the GPU process, waits for the configured
+resume temperature and retries the interrupted trial or answer. Completed work is retained. Each job allows
+ten cooldowns. A further cutoff ends the job and saves the thermal details in the local report.
+
 The app listens on loopback by default, uses local model files, and writes reports to the selected folder. It does not submit results. The GPU temperature defaults are 83 °C to stop a trial and 74 °C to resume. A run that crosses the cutoff is retried after cooling. Set `--stop-temp` and `--resume-temp` to use thresholds appropriate for your hardware. Stop the page with Ctrl+C in the terminal that started it.
 On Windows, pass `-StopTemp` and `-ResumeTemp` to the PowerShell launcher to set those thresholds.
 Point the benchmark model selector at GGUF files supported by your `llama-bench` build. Models that require a

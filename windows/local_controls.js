@@ -330,6 +330,11 @@ async function openBenchmarkReport(report) {
         + " passed · " + reportMeasurement(detail.pass_at_1, "% pass@1")));
     }
     if (report.flags?.length) pane.append(element("p", "Settings · " + report.flags.join(" ")));
+    const thermal = detail.local_sweep?.thermal || detail.thermal;
+    if (thermal) {
+      pane.append(element("p", "GPU peak " + reportMeasurement(thermal.peak_c, "°C") + " · "
+        + thermal.cooldowns + (thermal.max_cooldowns ? " of " + thermal.max_cooldowns : "") + " cooldowns"));
+    }
 
     const actions = element("div", "");
     actions.className = "actions report-actions";

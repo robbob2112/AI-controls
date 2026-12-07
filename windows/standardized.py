@@ -255,6 +255,19 @@ class EvalPlus:
         process = None
         deadline = None
         start = None
+
+        def cool():
+            nonlocal process, start, deadline
+            paused = time.monotonic()
+            if process is not None:
+                terminate(process)
+                process = None
+            monitor.cool(progress)
+            if deadline is not None:
+                cooling_seconds = time.monotonic() - paused
+                start += cooling_seconds
+                deadline += cooling_seconds
+
         try:
             with ThreadPoolExecutor(max_workers=1) as worker:
                 for index, task in enumerate(cycle(tasks) if duration else tasks, 1):
@@ -273,16 +286,15 @@ class EvalPlus:
                     payload = {"model": model.name, "stream": False, "messages": [{"role": "user", "content": prompt}],
                                "temperature": config["temperature"], "seed": config["seed"],
                                "max_tokens": min(task.get("max_tokens", config["max_tokens"]), config["max_tokens"])}
-                    for _ in range(3):
+                    while True:
                         if monitor.temperature() >= monitor.ceiling:
-                            if process:
-                                terminate(process)
-                                process = None
-                            monitor.cool(progress)
+                            cool()
                         if process is None:
                             process = subprocess.Popen(command, env=engine_env([str(server.parent)]), stdin=subprocess.DEVNULL,
                                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
-                            EvalPlus.wait_ready(process, port, monitor)
+                            if not EvalPlus.wait_ready(process, port, monitor):
+                                cool()
+                                continue
                         if duration and deadline is None:
                             start = time.monotonic()
                             deadline = start + duration
@@ -302,9 +314,7 @@ class EvalPlus:
                                         terminate(process)
                                         return
                                     if monitor.temperature() >= monitor.ceiling:
-                                        terminate(process)
-                                        process = None
-                                        monitor.cool(progress)
+                                        cool()
                                         break
                             if process:
                                 response = work.result()
@@ -314,8 +324,6 @@ class EvalPlus:
                             raise
                         if response is not None:
                             break
-                    else:
-                        raise RuntimeError("The GPU reached the temperature cutoff on three attempts")
                     answer = response["choices"][0]["message"]["content"] or ""
                     stream.write(json.dumps({"task_id": task["task_id"], "entry_point": task["entry_point"],
                                              "solution": answer, "timings": response.get("timings", {})}) + "\n")
@@ -327,12 +335,12 @@ class EvalPlus:
     def wait_ready(process, port, monitor):
         for _ in range(120):
             if monitor.temperature() >= monitor.ceiling:
-                raise RuntimeError("The GPU reached the temperature cutoff while loading the model")
+                return False
             if process.poll() is not None:
                 raise RuntimeError("The selected llama-server failed to load the model")
             try:
                 if api(port, "/health").get("status") == "ok":
-                    return
+                    return True
             except URLError:
                 pass
             time.sleep(1)

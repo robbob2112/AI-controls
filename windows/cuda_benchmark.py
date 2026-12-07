@@ -63,7 +63,13 @@ def build_label(engine):
     return "Configured build"
 
 
+class CooldownLimitReached(RuntimeError):
+    """The job has already used its allowed GPU cooldowns."""
+
+
 class ThermalMonitor:
+    max_cooldowns = 10
+
     def __init__(self, index, ceiling, resume, stop=None, sensor=None):
         if not 45 <= resume < ceiling <= 95:
             raise ValueError("Set a GPU resume threshold below the stop temperature")
@@ -85,16 +91,23 @@ class ThermalMonitor:
         return current
 
     def cool(self, update):
+        if self.cooldowns >= self.max_cooldowns:
+            raise CooldownLimitReached(f"The GPU reached {self.ceiling} °C after {self.max_cooldowns} cooldowns")
         self.cooldowns += 1
-        deadline = time.monotonic() + 600
+        update(f"Cooling GPU to {self.resume} °C · cooldown {self.cooldowns} of {self.max_cooldowns}")
         while self.temperature() > self.resume:
-            if time.monotonic() >= deadline:
-                raise RuntimeError("The GPU did not cool to the resume threshold within ten minutes")
-            update(f"Cooling GPU to {self.resume} °C")
-            time.sleep(5)
+            if self.stop is None:
+                time.sleep(5)
+            else:
+                self.stop.wait(5)
+        update(f"GPU cooled to {self.resume} °C or below · resuming the benchmark")
+
+    def summary(self):
+        return {"peak_c": self.peak, "stop_c": self.ceiling, "resume_c": self.resume,
+                "cooldowns": self.cooldowns, "max_cooldowns": self.max_cooldowns}
 
     def run(self, command, env, update):
-        for attempt in range(3):
+        while True:
             if self.temperature() >= self.ceiling:
                 self.cool(update)
             with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
@@ -121,9 +134,7 @@ class ThermalMonitor:
                         raise RuntimeError(f"CUDA benchmark exited with status {process.returncode}: {hint}")
                     output.seek(0)
                     return json.load(output)
-            if attempt < 2:
-                self.cool(update)
-        raise RuntimeError("This configuration reached the GPU temperature cutoff three times")
+            self.cool(update)
 
 
 def flags(candidate):
@@ -178,7 +189,11 @@ def run(engine, model, device, index, threads, monitor, progress, *, optimize, s
                 rows = measure(flags(candidate), 1)
                 seconds = sum(row["samples_ns"][0] for row in rows if row["n_prompt"] and row["n_gen"]) / 1e9
                 screen.append((seconds, candidate))
+            except CooldownLimitReached:
+                raise
             except (RuntimeError, ValueError, TimeoutError) as exc:
+                if monitor.stop is not None and monitor.stop.is_set():
+                    raise
                 attempts.append({"flags": flags(candidate), "error": str(exc)})
         finalists = [flags(candidate) for _, candidate in sorted(screen)[:3]]
     else:
@@ -199,7 +214,5 @@ def run(engine, model, device, index, threads, monitor, progress, *, optimize, s
     report = document(PROFILE, rows, result, approved["model_files"], hardware,
                       {"total_ms": int((time.monotonic() - started) * 1000)}, backend=backend,
                       devices=[int(re.search(r"\d+$", device)[0])], created_at=int(time.time()))
-    report["local_sweep"] = {"flags": chosen, "screen": screen, "trials": attempts,
-                             "thermal": {"peak_c": monitor.peak, "stop_c": monitor.ceiling,
-                                         "resume_c": monitor.resume, "cooldowns": monitor.cooldowns}}
+    report["local_sweep"] = {"flags": chosen, "screen": screen, "trials": attempts, "thermal": monitor.summary()}
     return report

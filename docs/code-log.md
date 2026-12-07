@@ -4,6 +4,7 @@
 
 - Grouped Results by date with outcome filters, visible failure reasons, and report details and downloads.
 - Added a pinned offline data fixture for BigCodeBench/101 and kept its original reference and assertions.
+- Allow ten temperature cooldowns per benchmark job. Retry interrupted GPU trials and coding answers after the resume threshold, and record cooldown counts and peak temperatures in saved reports.
 
 ## 2026-11-25
 

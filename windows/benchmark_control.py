@@ -264,6 +264,7 @@ class Benchmarks:
         options = self.options
         suite = job.get("suite", "normiebench")
         backend = job.get("backend", self.backend)
+        monitor = None
         try:
             path = self.inventory().get(job["model"])
             if not path:
@@ -289,6 +290,8 @@ class Benchmarks:
                 report["local_job"]["model_name"] = job["model"].removeprefix("ollama:")
             report["local_job"]["suite"] = suite
             report["local_job"].update(engine_build=build_id, engine_label=label)
+            if suite != "normiebench":
+                report["thermal"] = monitor.summary()
             saved = cuda_benchmark.save(options.reports, report)
             with self.lock:
                 self.result = {"report": saved.name, "scores": report.get("scores"),
@@ -311,6 +314,8 @@ class Benchmarks:
                        "suite": standardized.SUITES[suite][0] if suite in standardized.SUITES else "NormieBench",
                        "local_error": str(error), "publication": "local-only",
                        "local_job": {"label": model, "flags": job.get("flags", [])}}
+            if monitor is not None:
+                details["thermal"] = monitor.summary()
             try:
                 path = cuda_benchmark.save(options.reports, details, f"normiebench-{failed}-{job['id']}.json")
                 details["report"] = path.name
