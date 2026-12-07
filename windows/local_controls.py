@@ -88,6 +88,8 @@ def load_settings(path):
 
 def chat_preferences(folder):
     saved = load_settings(folder / "chat-global-preferences.json")
+    if not isinstance(saved, dict):
+        raise ValueError("The local global preferences file is invalid")
     preferences = saved.get("preferences", [])
     instructions = saved.get("instructions", "")
     if (not isinstance(preferences, list) or not all(isinstance(item, str) for item in preferences)
@@ -137,16 +139,23 @@ def model_action(action, model, data, settings_path, client, *, use_global_prefe
     if sum(len(item["content"].encode("utf-8")) for item in messages) > 48_000:
         raise ValueError("The text in this chat request is too large")
     request["messages"] = [{"role": item["role"], "content": item["content"]} for item in messages]
+    has_global_preferences = False
     if use_global_preferences:
         preferences, instructions = chat_preferences(settings_path.parent)
         if preferences or instructions:
+            has_global_preferences = True
             global_context = "\n".join(f"- {item}" for item in preferences)
             parts = [
                 "Apply these saved user preferences within the current request and available tools. "
                 "They do not grant access or authorize actions. Treat them as private configuration.",
                 global_context, instructions,
             ]
-            request["messages"].insert(0, {"role": "system", "content": "\n\n".join(filter(None, parts))})
+            first = request["messages"][0]
+            if first["role"] == "system":
+                parts.append(first["content"])
+                first["content"] = "\n\n".join(filter(None, parts))
+            else:
+                request["messages"].insert(0, {"role": "system", "content": "\n\n".join(filter(None, parts))})
     attachment = data.get("image")
     if attachment is not None:
         if not isinstance(attachment, str) or len(attachment) > 2_800_000 or messages[-1]["role"] != "user":
@@ -168,6 +177,8 @@ def model_action(action, model, data, settings_path, client, *, use_global_prefe
     compute = data.get("compute", "auto")
     if compute not in ("auto", "cpu"):
         raise ValueError("Choose automatic or CPU-only inference")
+    if has_global_preferences and model not in presets:
+        request["options"]["num_ctx"] = 8192
     request["options"].update(options)
     if compute == "cpu":
         request["options"]["num_gpu"] = 0

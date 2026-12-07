@@ -41,4 +41,5 @@ Published the dashboard page and read-only route for standardized coding benchma
 - Show the submitted model, suite, engine, and settings on Benchmark Control's running and pending tests. The review panel identifies the selected suite and displays the queue acknowledgement or error beside the submission controls.
 - Added a new-conversation dialog with answer mode, GPU affinity, manual model, and browser-local workspace grouping. The dialog identifies controls that require the authenticated gateway.
 - Added host-local global chat preferences loaded from private data outside the source checkout, with browser-specific instructions still supported.
+- Combine imported instructions with browser and conversation instructions in one system message. Allow an 8,192-token default context for the imported instructions when the model has no saved preset.
 - Aligned Alien's Status history with HAL's chart grid, shared time range and zoom, clickable legends, and live mode. The cards use the CPU, GPU, storage, fan, and power sensors available on the host.
