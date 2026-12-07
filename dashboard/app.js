@@ -749,3 +749,25 @@ async function storageHealth() {
 }
 storageHealth();
 setInterval(storageHealth, 5000);
+
+async function refreshChinaTripwire() {
+  const banner = document.getElementById("cnTripwireStatus");
+  if (!banner) return;
+  let checked = {};
+  try {
+    const response = await fetch("/api/cn-tripwire", {cache: "no-store"});
+    if (response.ok) checked = await response.json();
+  } catch {}
+  const event = checked.latest;
+  const active = checked.active === true;
+  const message = event
+    ? `China tripwire · ${event.direction} traffic blocked at ${new Date(event.time * 1000).toLocaleString()}${active ? "" : " · enforcement inactive"}`
+    : active ? "China tripwire active · No outbound blocks logged since boot"
+      : checked.active === false ? "China tripwire inactive" : "China tripwire status unavailable";
+  banner.classList.toggle("warning", Boolean(event) || !active);
+  banner.classList.toggle("following", active && !event);
+  if (banner.textContent !== message) banner.textContent = message;
+  banner.hidden = false;
+}
+refreshChinaTripwire();
+setInterval(refreshChinaTripwire, 10000);
