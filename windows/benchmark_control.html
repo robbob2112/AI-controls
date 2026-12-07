@@ -68,9 +68,12 @@
       <pre id="plan"></pre>
       <button id="confirm" class="primary" type="button" disabled>Approve and queue</button>
     </details>
+    <p id="queue-feedback" role="status" hidden></p>
     <p><button class="primary" id="run" type="button" disabled>Run NormieBench</button></p>
   </section>
-  <section class="control-panel"><h2>Running tests</h2><p id="run-state" class="muted"></p>
+  <section class="control-panel"><h2>Running tests</h2>
+    <p id="run-test" hidden></p><p id="run-settings" class="muted" hidden></p>
+    <p id="run-state" class="muted"></p>
     <button id="stop-test" type="button" hidden>Stop test</button></section>
   <section class="control-panel"><h2>Pending queue</h2><p id="queue-empty">No pending tests.</p>
     <div class="table"><table id="queue-table" hidden><thead><tr><th>Test</th><th>Earliest start</th><th>Move</th></tr></thead>

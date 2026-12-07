@@ -38,3 +38,6 @@ Published the dashboard page and read-only route for standardized coding benchma
 - Added fixed and timed local benchmark fixture support, VRAM size filtering and verified CPU table placement listings, and read-only WMI sensor discovery for Windows hardware monitors.
 - Added an optional llama.cpp build picker for verified alternate engines on the selected GPU and backend.
 - Documented how to verify CPU temperature on Windows and switch to Libre Hardware Monitor's local sensor log when WMI omits the reading.
+- Show the submitted model, suite, engine, and settings on Benchmark Control's running and pending tests. The review panel identifies the selected suite and displays the queue acknowledgement or error beside the submission controls.
+- Added a new-conversation dialog with answer mode, GPU affinity, manual model, and browser-local workspace grouping. The dialog identifies controls that require the authenticated gateway.
+- Added host-local global chat preferences loaded from private data outside the source checkout, with browser-specific instructions still supported.

@@ -120,7 +120,7 @@
           <option value="auto">Auto · choose by prompt size</option><option value="quick">Quick · smallest model</option>
           <option value="deep">Deep · largest model</option></select></label>
         <label>Manual model <select id="chat-model"></select></label>
-        <label>Compute <select id="chat-compute"><option value="auto">Auto · Ollama-managed</option>
+        <label>GPU affinity <select id="chat-compute"><option value="auto">Auto · Ollama-managed</option>
           <option value="cpu">CPU only</option></select></label>
         <button id="chat-transcript" type="button">Download transcript</button>
         <button id="chat-branch" type="button">Branch topic…</button>
@@ -140,8 +140,51 @@
         <button id="chat-attach" type="button">Attach file</button>
         <textarea id="message" aria-label="Message" placeholder="Message…" required maxlength="12000"></textarea><button type="submit">Send</button></form>
     </div></div>
+    <dialog id="chat-new-dialog" class="chat-new-dialog"><form method="dialog">
+      <h2>New conversation</h2>
+      <label>Name (optional) <input id="chat-new-name" maxlength="100" placeholder="Use the first message to name this chat"></label>
+      <label>Answer mode <select id="chat-new-route"></select></label>
+      <label>GPU affinity <select id="chat-new-compute"></select></label>
+      <label>Manual model <select id="chat-new-model"></select></label>
+      <label>Workspace <select id="chat-new-workspace"></select></label>
+      <details><summary>Create workspace…</summary>
+        <label>Workspace name <input id="chat-workspace-name" maxlength="100"></label>
+        <button id="chat-create-workspace" type="button">Add workspace</button>
+      </details>
+      <fieldset><legend>Conversation access</legend>
+        <p class="muted">Alien supports local model replies and attachments. The following controls require HAL’s authenticated services.</p>
+        <div class="chat-access">
+          <fieldset disabled><legend>Internet &amp; websites</legend>
+            <label><input type="checkbox"> Search and read public websites</label>
+            <label><input type="checkbox"> Restrict internet to listed websites</label>
+            <label>Allowed websites <textarea rows="2"></textarea></label>
+          </fieldset>
+          <fieldset disabled><legend>Workspace &amp; coding</legend>
+            <label><input type="checkbox"> Read and fetch Gitea repositories</label>
+            <label><input type="checkbox"> Edit workspace files</label>
+            <label><input type="checkbox"> Run local commands, builds and tests</label>
+            <label><input type="checkbox"> Allow automatic local commits</label>
+          </fieldset>
+          <fieldset disabled><legend>Testing &amp; deployment</legend>
+            <label><input type="checkbox"> Read local web and test pages</label>
+            <label><input type="checkbox"> Use the isolated PostgreSQL database</label>
+            <label><input type="checkbox"> Deploy configured test projects</label>
+            <label><input type="checkbox"> Use the hardware lab VM</label>
+            <label><input type="checkbox"> Allow automatic lab deployment</label>
+            <label><input type="checkbox"> Use the Android test emulator</label>
+          </fieldset>
+          <fieldset disabled><legend>Packages &amp; dependencies</legend>
+            <label><input type="checkbox"> Download dependencies from PyPI or NuGet</label>
+          </fieldset>
+        </div>
+      </fieldset>
+      <p id="chat-new-status" role="status"></p>
+      <div class="actions"><button id="chat-create-conversation" value="create">Create</button>
+        <button value="cancel">Cancel</button></div>
+    </form></dialog>
     <dialog id="chat-preferences"><form method="dialog"><h2>Global preferences</h2>
-      <label>Assistant instructions for all chats <textarea id="chat-global-instructions" rows="6" maxlength="4000"></textarea></label>
+      <p id="chat-preference-source" role="status"></p>
+      <label>Additional instructions for this browser <textarea id="chat-global-instructions" rows="6" maxlength="4000"></textarea></label>
       <button id="chat-save-global" value="save">Save instructions</button><button value="cancel">Cancel</button>
     </form></dialog>
     <dialog id="chat-branch-dialog"><form method="dialog"><h2>Branch topic</h2>

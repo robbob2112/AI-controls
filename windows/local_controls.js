@@ -7,7 +7,9 @@ let modelState;
 let historySamples = [];
 let historyUpdated = 0;
 const chatKey = "ai-controls-local-conversations";
+const workspaceKey = "ai-controls-local-workspaces";
 let threads = [];
+let workspaces = [];
 let activeThread;
 let sending = false;
 let runningChat;
@@ -377,14 +379,25 @@ function openChat(index) {
 }
 
 function renderChat() {
-  const list = threads.map((thread, index) => {
-    const button = element("button", thread.title || thread.messages[0]?.content.slice(0, 64) || "New conversation");
-    button.type = "button";
-    button.disabled = sending;
-    button.setAttribute("aria-current", String(index === activeThread));
-    button.onclick = () => openChat(index);
-    return button;
-  });
+  const list = [];
+  for (const workspace of ["", ...workspaces]) {
+    const group = threads.flatMap((thread, index) => {
+      if ((thread.workspace || "") !== workspace) return [];
+      const button = element("button", thread.title || thread.messages[0]?.content.slice(0, 64) || "New conversation");
+      button.type = "button";
+      button.disabled = sending;
+      button.setAttribute("aria-current", String(index === activeThread));
+      button.onclick = () => openChat(index);
+      return [button];
+    });
+    if (!group.length) continue;
+    if (workspaces.length) {
+      const title = element("h2", workspace || "General chat");
+      title.className = "chat-workspace-title";
+      list.push(title);
+    }
+    list.push(...group);
+  }
   by("conversations").replaceChildren(...list);
   const history = by("history");
   history.replaceChildren(...(threads[activeThread]?.messages || []).map(message => {
@@ -420,7 +433,54 @@ function chooseModel(prompt) {
   return (routing === "deep" || (routing === "auto" && prompt.length > 1600) ? available.at(-1) : available[0])?.name;
 }
 
-by("new-conversation").onclick = () => openChat(undefined);
+function workspaceOptions(selection) {
+  by("chat-new-workspace").replaceChildren(new Option("General chat", ""),
+    ...workspaces.map(name => new Option(name, name)));
+  by("chat-new-workspace").value = selection;
+}
+
+by("new-conversation").onclick = () => {
+  by("chat-new-name").value = "";
+  by("chat-workspace-name").value = "";
+  by("chat-new-status").textContent = "";
+  for (const name of ["route", "compute", "model"]) {
+    const source = by(`chat-${name}`);
+    const target = by(`chat-new-${name}`);
+    target.replaceChildren(...Array.from(source.options, option => option.cloneNode(true)));
+    target.value = name === "route" ? "auto" : name === "compute" ? "auto" : source.value;
+  }
+  by("chat-new-model").disabled = true;
+  workspaceOptions(threads[activeThread]?.workspace || "");
+  by("chat-new-dialog").returnValue = "";
+  by("chat-new-dialog").showModal();
+};
+by("chat-new-route").onchange = () => {
+  by("chat-new-model").disabled = by("chat-new-route").value !== "manual";
+};
+by("chat-create-workspace").onclick = () => {
+  const name = by("chat-workspace-name").value.trim();
+  if (!name || name.toLowerCase() === "general chat" || workspaces.some(item => item.toLowerCase() === name.toLowerCase())) {
+    by("chat-new-status").textContent = "Enter a new workspace name.";
+    return;
+  }
+  try { localStorage.setItem(workspaceKey, JSON.stringify([...workspaces, name])); }
+  catch { by("chat-new-status").textContent = "This browser could not save the workspace."; return; }
+  workspaces.push(name);
+  workspaceOptions(name);
+  by("chat-workspace-name").value = "";
+  by("chat-new-status").textContent = `Created workspace ${name}.`;
+};
+by("chat-new-dialog").onclose = () => {
+  if (by("chat-new-dialog").returnValue !== "create") return;
+  threads.push({
+    title: by("chat-new-name").value.trim(), workspace: by("chat-new-workspace").value,
+    model: by("chat-new-model").value, messages: [],
+    settings: {"chat-route": by("chat-new-route").value, "chat-compute": by("chat-new-compute").value},
+  });
+  saveChats();
+  openChat(threads.length - 1);
+  by("message").focus();
+};
 by("chat-model").onchange = renderChat;
 by("chat-route").onchange = renderChat;
 by("chat-stop").onclick = async () => {
@@ -436,9 +496,17 @@ for (const [id, change] of [["chat-smaller", -1], ["chat-larger", 1]]) {
     history.style.fontSize = `${Math.min(26, Math.max(12, size + change))}px`;
   };
 }
-by("chat-global").onclick = () => {
+by("chat-global").onclick = async () => {
+  const source = by("chat-preference-source");
   by("chat-global-instructions").value = chatPreference();
+  source.textContent = "Checking saved preferences…";
   by("chat-preferences").showModal();
+  try {
+    const {local, count, has_instructions} = await api("/api/chat-preferences");
+    source.textContent = local
+      ? `${count} saved ${count === 1 ? "preference" : "preferences"}${has_instructions ? " and assistant instructions" : ""} apply to all chats on this computer.`
+      : "Imported preferences are available when opening AI Chat directly on this computer.";
+  } catch (error) { source.textContent = error.message; }
 };
 by("chat-save-global").onclick = () => {
   try { localStorage.setItem(chatDefaults, by("chat-global-instructions").value); }
@@ -479,7 +547,7 @@ by("chat-branch-dialog").onclose = () => {
   if (by("chat-branch-dialog").returnValue !== "branch") return;
   const old = threads[activeThread];
   const selected = [...by("chat-branch-messages").querySelectorAll("input:checked")].map(input => Number(input.value));
-  threads.push({title: by("chat-branch-title").value, model: old.model, settings: old.settings,
+  threads.push({title: by("chat-branch-title").value, workspace: old.workspace, model: old.model, settings: old.settings,
     messages: selected.map(index => old.messages[index])});
   saveChats();
   openChat(threads.length - 1);
@@ -570,6 +638,9 @@ if (page === "chat") {
   try {
     const saved = JSON.parse(localStorage.getItem(chatKey) || "[]");
     if (Array.isArray(saved)) threads = saved;
+    const groups = JSON.parse(localStorage.getItem(workspaceKey) || "[]");
+    if (Array.isArray(groups)) workspaces = groups.filter(item => typeof item === "string" && item);
+    workspaces = [...new Set([...workspaces, ...threads.map(item => item.workspace).filter(Boolean)])];
   } catch {}
   openChat(threads.length ? threads.length - 1 : undefined);
 }

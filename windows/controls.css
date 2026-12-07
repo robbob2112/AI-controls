@@ -69,6 +69,13 @@ nav.conversation-list { display: grid; gap: .4rem; margin: 0 0 1rem; }
 .chat-page dialog label { font-size: 1rem; }
 .chat-page dialog fieldset { margin: 12px 0; }
 .chat-page dialog fieldset label { display: block; margin: 6px 0; }
+.chat-page .chat-new-dialog { width: min(82rem, 92vw); }
+.chat-new-dialog form > label, .chat-new-dialog details label { display: grid; gap: 4px; margin-block: 8px; }
+.chat-new-dialog input:not([type="checkbox"]) { color: inherit; border: 1px solid #52685d; border-radius: 7px; padding: .65rem; font: inherit; }
+.chat-access { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 8px; }
+.chat-access fieldset { min-width: 0; }
+.chat-access textarea { display: block; width: 100%; box-sizing: border-box; }
+.chat-workspace-title { margin: .4rem 0 0; color: #b3d9bd; }
 #attachment-label { margin: 0 1.5rem; }
 #history { flex: 1; min-height: 0; overflow: auto; padding: .8rem 1.5rem; }
 .chat-message { border: 1px solid #34493d; background: #1b2925; border-radius: 10px; padding: .75rem; margin: .75rem 0; }

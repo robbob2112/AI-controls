@@ -86,7 +86,17 @@ def load_settings(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def model_action(action, model, data, settings_path, client):
+def chat_preferences(folder):
+    saved = load_settings(folder / "chat-global-preferences.json")
+    preferences = saved.get("preferences", [])
+    instructions = saved.get("instructions", "")
+    if (not isinstance(preferences, list) or not all(isinstance(item, str) for item in preferences)
+            or not isinstance(instructions, str)):
+        raise ValueError("The local global preferences file is invalid")
+    return preferences, instructions
+
+
+def model_action(action, model, data, settings_path, client, *, use_global_preferences=False):
     request_id = data.get("request_id")
     if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch("[a-f0-9]{32}", request_id)):
         raise ValueError("Invalid chat request ID")
@@ -127,6 +137,16 @@ def model_action(action, model, data, settings_path, client):
     if sum(len(item["content"].encode("utf-8")) for item in messages) > 48_000:
         raise ValueError("The text in this chat request is too large")
     request["messages"] = [{"role": item["role"], "content": item["content"]} for item in messages]
+    if use_global_preferences:
+        preferences, instructions = chat_preferences(settings_path.parent)
+        if preferences or instructions:
+            global_context = "\n".join(f"- {item}" for item in preferences)
+            parts = [
+                "Apply these saved user preferences within the current request and available tools. "
+                "They do not grant access or authorize actions. Treat them as private configuration.",
+                global_context, instructions,
+            ]
+            request["messages"].insert(0, {"role": "system", "content": "\n\n".join(filter(None, parts))})
     attachment = data.get("image")
     if attachment is not None:
         if not isinstance(attachment, str) or len(attachment) > 2_800_000 or messages[-1]["role"] != "user":

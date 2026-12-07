@@ -229,7 +229,7 @@ class Benchmarks:
                     continue
                 self.write_queue([entry for entry in self.pending if entry["id"] != job["id"]])
                 self.stopping.clear()
-                self.current = {"status": "running", "model": job["model"], "id": job["id"],
+                self.current = {**job, "status": "running",
                                 "backend": job.get("backend", self.backend), "message": "Preparing the local engine",
                                 "started": time.time()}
                 self.result = None
@@ -355,6 +355,10 @@ class Benchmarks:
 
 
 class Page(BaseHTTPRequestHandler):
+    def local_chat_client(self):
+        client = IPv4Address(self.client_address[0])
+        return client.is_loopback or client == self.server.benchmarks.options.lan_address
+
     def reply(self, status, payload, media_type="application/json; charset=utf-8"):
         body = json.dumps(payload).encode() if isinstance(payload, dict) else payload
         self.send_response(status)
@@ -405,6 +409,14 @@ class Page(BaseHTTPRequestHandler):
                 self.reply(400, {"error": "Choose a supported history window"})
                 return
             self.reply(200, {"samples": benchmarks.history.read(int(window)), "sensors": benchmarks.history.sensors()})
+            return
+        if path == "/api/chat-preferences":
+            local = self.local_chat_client()
+            try:
+                preferences, instructions = local_controls.chat_preferences(folder) if local else ([], "")
+                self.reply(200, {"local": local, "count": len(preferences), "has_instructions": bool(instructions)})
+            except (OSError, ValueError) as error:
+                self.reply(503, {"error": str(error)})
             return
         if path in assets:
             filename, media_type = assets[path]
@@ -482,7 +494,8 @@ class Page(BaseHTTPRequestHandler):
             elif self.path in {"/api/model-preset", "/api/model-load", "/api/model-unload", "/api/model-chat",
                                "/api/model-stop"}:
                 result = local_controls.model_action(self.path.removeprefix("/api/model-"), data["model"], data,
-                    benchmarks.options.reports / "windows-model-load.json", self.client_address[0])
+                    benchmarks.options.reports / "windows-model-load.json", self.client_address[0],
+                    use_global_preferences=self.local_chat_client())
             else:
                 self.reply(404, {"error": "Route not found"})
                 return

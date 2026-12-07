@@ -15,7 +15,14 @@ pages on both platforms. It supports CUDA and Vulkan engine binaries, GPU temper
 manual benchmark settings, and per-model optimization presets. Model Manager and AI Chat use a local Ollama instance.
 The portable pages follow the gateway's layout and surface the local machine's hardware and enabled features.
 The status dashboard retains seven days of minute samples from supported temperature, utilization, power, and
-memory sensors. Chat conversations and instructions are saved in the browser.
+memory sensors. Portable AI Chat saves conversations, workspace groups, and browser-specific instructions
+in the browser. Its workspace groups organize conversations. The authenticated gateway provides access
+to repositories, files, and tools separately.
+
+To apply existing global chat instructions on the host itself, place a UTF-8 `chat-global-preferences.json`
+in the reports directory. Use a `preferences` array of strings and an `instructions` string. Keep this
+file outside source control. Open AI Chat directly on that host to use the private preferences. Other
+LAN clients can supply their own browser-specific instructions.
 Linux BMC cooling and the authenticated multi-host gateway are configured separately.
 
 On Windows, install Python 3.12 or later with its `py` launcher, your GPU driver, and optionally Ollama.

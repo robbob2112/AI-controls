@@ -96,18 +96,58 @@ async function queueAction(id, action) {
   catch (error) { status.textContent = error.message; }
 }
 
+function testDescription(job, state) {
+  const suite = state.coding_suites[job.suite];
+  const suiteName = suite ? [suite.name, suite.version].filter(Boolean).join(" ")
+    : job.suite === "normiebench" ? "NormieBench" : job.suite;
+  const engine = state.engines[job.backend];
+  return [job.label || state.models.find(item => item.id === job.model)?.label, suiteName,
+    job.optimize ? "Optimization sweep" : "", engine?.gpu, job.backend?.toUpperCase(), job.engine_label]
+    .filter(Boolean).join(" · ");
+}
+
+function testSettings(job, state) {
+  const settings = [];
+  const coding = job.coding_settings;
+  if (coding) {
+    const total = state.coding_suites[job.suite]?.tasks;
+    const limit = total ? Math.min(coding.limit || total, total) : coding.limit;
+    settings.push(limit ? `${limit} ${limit === 1 ? "case" : "cases"}` : "Full suite", `${coding.context} context`,
+      `${coding.max_tokens} max tokens`, `temperature ${coding.temperature}`, `seed ${coding.seed}`);
+    if (job.suite === "timed") settings.push(`${coding.duration} s trial`);
+  }
+  if (job.flags?.length) settings.push(job.flags.join(" "));
+  else if (job.suite === "normiebench" && !job.optimize) settings.push("Reference settings");
+  if (job.cooldown) settings.push(`up to ${job.cooldown} min cooldown`);
+  return settings.join(" · ");
+}
+
 function renderQueue(state) {
   const {current, pending} = state;
-  const elapsed = current.status === "running" ? ` · ${Math.max(0, Math.floor(Date.now() / 1000 - current.started))} s elapsed` : "";
-  by("run-state").textContent = (current.message || "No tests running.") + elapsed;
+  const running = current.status === "running";
+  const activeDescription = running ? testDescription(current, state) : "";
+  const activeSettings = running ? testSettings(current, state) : "";
+  by("run-test").textContent = activeDescription;
+  by("run-test").hidden = !activeDescription;
+  by("run-settings").textContent = activeSettings;
+  by("run-settings").hidden = !activeSettings;
+  const timing = running ? [`Started ${new Date(current.started * 1000).toLocaleTimeString()}`,
+    `${Math.max(0, Math.floor(Date.now() / 1000 - current.started))} s elapsed`] : [];
+  by("run-state").textContent = [current.message || "No tests running.", ...timing].join(" · ");
   by("stop-test").hidden = current.status !== "running";
   by("queue-empty").hidden = !!pending.length;
   by("queue-table").hidden = !pending.length;
   by("queue-rows").replaceChildren(...pending.map((job, index) => {
     const row = document.createElement("tr");
-    const suite = state.coding_suites[job.suite]?.name || "NormieBench";
-    row.insertCell().textContent = [job.label, job.backend?.toUpperCase(), job.engine_label,
-      job.optimize ? "Optimization sweep" : suite].filter(Boolean).join(" · ");
+    const test = row.insertCell();
+    test.textContent = testDescription(job, state);
+    const settings = testSettings(job, state);
+    if (settings) {
+      const detail = document.createElement("div");
+      detail.className = "muted";
+      detail.textContent = settings;
+      test.append(detail);
+    }
     row.insertCell().textContent = job.earliest ? new Date(job.earliest * 1000).toLocaleString() : "Next available";
     const actions = row.insertCell();
     for (const [label, action, disabled] of [["Up", "up", !index], ["Down", "down", index === pending.length - 1],
@@ -138,6 +178,9 @@ function preview(optimize, chosenSettings, all = false) {
     placement: by("placement").value, earliest: earliest ? new Date(earliest).toISOString() : "",
     cooldown: Number(by("cooldown").value), backend: all ? "all" : backend, suite, coding_settings: codingSettings,
     engine_build: all ? "default" : build.id};
+  const suiteLabel = coding ? `${coding.name} ${coding.version}` : "NormieBench";
+  by("confirm").textContent = optimize ? "Queue optimization sweep" : `Queue ${suiteLabel}`;
+  by("queue-feedback").hidden = true;
   const description = [
     `${model.selectedOptions[0].textContent} · ${all ? "Default build for each backend, one at a time"
       : `${build.device} · ${backend.toUpperCase()} · ${build.label}`}`,
@@ -159,17 +202,22 @@ function preview(optimize, chosenSettings, all = false) {
 async function start() {
   if (!approvedPlan) return;
   const plan = approvedPlan;
+  const suite = selectedState.coding_suites[plan.suite];
+  const suiteLabel = suite ? `${suite.name} ${suite.version}` : "NormieBench";
+  const feedback = by("queue-feedback");
   approvedPlan = null;
   controls();
+  feedback.hidden = false;
+  feedback.textContent = `Submitting ${suiteLabel}…`;
   try {
-    await request("/api/run", plan);
-    status.textContent = "Test queued.";
+    const result = await request("/api/run", plan);
+    feedback.textContent = `${suiteLabel} accepted (${result.jobs} ${result.jobs === 1 ? "test" : "tests"}). See Running tests or Pending queue.`;
     by("preview").hidden = true;
     await refresh();
   } catch (error) {
     approvedPlan = plan;
     controls();
-    status.textContent = error.message;
+    feedback.textContent = `${suiteLabel} submission failed. ${error.message}`;
   }
 }
 
