@@ -80,6 +80,8 @@ class ThermalMonitor:
         self.sensor = sensor or (lambda: gpu_status(self.index)["temperature"])
         self.peak = 0
         self.cooldowns = 0
+        self.cooling = False
+        self.limit_reached = False
 
     def temperature(self):
         if self.stop is not None and self.stop.is_set():
@@ -92,19 +94,25 @@ class ThermalMonitor:
 
     def cool(self, update):
         if self.cooldowns >= self.max_cooldowns:
+            self.limit_reached = True
             raise CooldownLimitReached(f"The GPU reached {self.ceiling} °C after {self.max_cooldowns} cooldowns")
         self.cooldowns += 1
-        update(f"Cooling GPU to {self.resume} °C · cooldown {self.cooldowns} of {self.max_cooldowns}")
-        while self.temperature() > self.resume:
-            if self.stop is None:
-                time.sleep(5)
-            else:
-                self.stop.wait(5)
+        self.cooling = True
+        try:
+            update(f"Cooling GPU to {self.resume} °C · cooldown {self.cooldowns} of {self.max_cooldowns}")
+            while self.temperature() > self.resume:
+                if self.stop is None:
+                    time.sleep(5)
+                else:
+                    self.stop.wait(5)
+        finally:
+            self.cooling = False
         update(f"GPU cooled to {self.resume} °C or below · resuming the benchmark")
 
     def summary(self):
         return {"peak_c": self.peak, "stop_c": self.ceiling, "resume_c": self.resume,
-                "cooldowns": self.cooldowns, "max_cooldowns": self.max_cooldowns}
+                "cooldowns": self.cooldowns, "max_cooldowns": self.max_cooldowns,
+                "cooling": self.cooling, "limit_reached": self.limit_reached}
 
     def run(self, command, env, update):
         while True:

@@ -37,6 +37,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #hardware dt { font-weight: 700; }
 #hardware dd { margin: 4px 0; color: #aab9c8; }
 #status > section { margin: 2rem 0; }
+.benchmark-thermal-notice { display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: baseline;
+  padding: .7rem .9rem; margin-block: .75rem; border: 1px solid #697d89; border-radius: 8px; background: #1b2832; }
+.benchmark-thermal-notice[data-state="cooling"] { border-color: #c18d46; background: #322615; color: #ffe0ac; }
+.benchmark-thermal-notice[data-state="failed"] { border-color: #cc756d; background: #36201f; color: #ffd2ce; }
 #results > section { margin: 2rem 0; }
 .report-day, .results-section, #report-detail {
   background: #151e27;

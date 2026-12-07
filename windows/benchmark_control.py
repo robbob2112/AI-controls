@@ -260,6 +260,8 @@ class Benchmarks:
         def progress(message):
             with self.lock:
                 self.current["message"] = message
+                if monitor is not None:
+                    self.current["thermal"] = monitor.summary()
 
         options = self.options
         suite = job.get("suite", "normiebench")
@@ -305,7 +307,7 @@ class Benchmarks:
                     progress(f"Cooling GPU toward its starting temperature of {initial} °C")
                     self.stopping.wait(5)
             with self.lock:
-                self.current.update(status="complete", message="Report saved locally")
+                self.current.update(status="complete", message="Report saved locally", thermal=monitor.summary())
         except (OSError, ValueError, RuntimeError, SubprocessError, KeyError, TypeError) as error:
             failed = "stopped" if self.stopping.is_set() else "failed"
             model = job["model"].removeprefix("ollama:") if job["model"].startswith("ollama:") else job["label"]
@@ -322,7 +324,8 @@ class Benchmarks:
             except OSError:
                 pass
             with self.lock:
-                self.current.update(status=failed, message=str(error), report=details.get("report"))
+                self.current.update(status=failed, message=str(error), report=details.get("report"),
+                                    thermal=details.get("thermal"))
 
     def save_settings(self, model):
         with self.lock:

@@ -34,6 +34,49 @@ function element(tag, value) {
 
 function memory(bytes) { return `${host.format(bytes / 1024 ** 3)} GiB`; }
 
+async function benchmarkThermalNotice(temperature) {
+  const {current, result, coding_suites} = await api("/api/state");
+  const notice = by("benchmark-thermal-notice");
+  const thermal = current.thermal;
+  const priorCooling = /^Cooling GPU to ([\d.]+) °C/.exec(current.message || "");
+  const priorCutoff = /(?:temperature cutoff|GPU temperature).*three times|temperature cutoff on three attempts/i
+    .test(current.message || "");
+  if (!thermal?.cooldowns && !thermal?.limit_reached && !priorCooling && !priorCutoff) {
+    notice.hidden = true;
+    return;
+  }
+  const cooling = current.status === "running" && (thermal?.cooling || Boolean(priorCooling));
+  const failed = current.status === "failed";
+  const suite = current.suite === "normiebench" ? "NormieBench" : coding_suites?.[current.suite]?.name;
+  const model = [suite,
+    current.label, current.backend?.toUpperCase()].filter(Boolean).join(" · ");
+  const count = thermal?.cooldowns
+    ? `${thermal.cooldowns} of ${thermal.max_cooldowns} cooldowns used.` : "";
+  const degrees = Number.isFinite(temperature) ? `GPU is ${host.format(temperature)} °C.` : "";
+  const resume = thermal?.resume_c ?? priorCooling?.[1];
+  let title = "Benchmark resumed after GPU cooling";
+  let detail = count;
+  if (cooling) {
+    title = "Benchmark paused for GPU cooling";
+    detail = [degrees, `It will retry at ${resume} °C or below.`, count].filter(Boolean).join(" ");
+  } else if (failed) {
+    title = thermal?.limit_reached || priorCutoff
+      ? "Benchmark stopped at the GPU temperature limit" : "Benchmark failed after GPU cooling";
+    detail = [current.message, count].filter(Boolean).join(" ");
+  } else if (current.status === "complete" || current.status === "stopped") {
+    title = current.status === "complete" ? "Benchmark completed after GPU cooling" : "Benchmark stopped after GPU cooling";
+  }
+  notice.dataset.state = cooling ? "cooling" : failed ? "failed" : "resumed";
+  const message = [model, detail].filter(Boolean).join(" · ");
+  if (by("benchmark-thermal-title").textContent !== title) by("benchmark-thermal-title").textContent = title;
+  if (by("benchmark-thermal-message").textContent !== message) by("benchmark-thermal-message").textContent = message;
+  const link = by("benchmark-thermal-report");
+  const file = current.report || result?.report;
+  link.hidden = !file;
+  if (file) link.href = "/llama/benchmark-results#" + encodeURIComponent(file);
+  notice.hidden = false;
+}
+
 async function status() {
   const state = await api("/api/status");
   document.title = `${state.host} · Status`;
@@ -43,6 +86,7 @@ async function status() {
   by("local-ai-status").textContent = state.ollama.available
     ? `Ollama online · ${state.ollama.models.length} installed · ${state.ollama.loaded.length} loaded`
     : "Local Ollama unavailable";
+  benchmarkThermalNotice(state.gpu.temperature).catch(() => { by("benchmark-thermal-notice").hidden = true; });
   const rows = {
     Computer: `${state.computer.Manufacturer} ${state.computer.Model}`, OS: state.os,
     CPU: state.computer.CPU || "Unavailable",
