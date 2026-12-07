@@ -7,10 +7,12 @@ param(
     [string]$EvalPlusDistro,
     [string]$BigCodeBenchImage,
     [string]$LiveCodeBenchSource,
+    [string]$FixedFixtures,
     [switch]$GetEngine,
     [switch]$StartOllama,
     [ValidateSet('auto','cuda','vulkan')][string]$Backend = 'auto',
     [string[]]$ModelsDirectory = @(),
+    [string]$SplitModels,
     [string]$Reports = (Join-Path $env:LOCALAPPDATA 'AI Controls/reports'),
     [int]$Threads = 0,
     [int]$Port = 8765,
@@ -71,6 +73,7 @@ if ($StartOllama) {
 $options = @('--engine', $Engine, '--backend', $Backend, '--reports', $Reports,
     '--threads', $Threads, '--port', $Port, '--stop-temp', $StopTemp, '--resume-temp', $ResumeTemp)
 foreach ($folder in $ModelsDirectory) { $options += @('--models-dir', $folder) }
+if ($SplitModels) { $options += @('--split-models', $SplitModels) }
 if ($LhmSensor) { $options += @('--lhm-sensor', $LhmSensor) }
 if ($TemperatureFile) { $options += @('--temperature-file', $TemperatureFile) }
 if ($LanAddress) { $options += @('--lan-address', $LanAddress) }
@@ -81,4 +84,5 @@ if ($EvalPlusImage) { $options += @('--evalplus-image', $EvalPlusImage) }
 if ($EvalPlusDistro) { $options += @('--evalplus-distro', $EvalPlusDistro) }
 if ($BigCodeBenchImage) { $options += @('--bigcodebench-image', $BigCodeBenchImage) }
 if ($LiveCodeBenchSource) { $options += @('--livecodebench-source', $LiveCodeBenchSource) }
+if ($FixedFixtures) { $options += @('--fixed-fixtures', $FixedFixtures) }
 & py -3 -B (Join-Path $PSScriptRoot 'benchmark_control.py') @options

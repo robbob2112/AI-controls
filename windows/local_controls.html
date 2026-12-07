@@ -38,13 +38,18 @@
           <label>Reading <select id="history-reading"><option value="temperature">GPU temperatures · °C</option>
             <option value="gpu_load_percent">GPU load · %</option><option value="gpu_watts">GPU power · W</option>
             <option value="gpu_fan_percent">GPU fan · %</option><option value="gpu_used_bytes">GPU memory · GiB</option>
-            <option value="cpu_load">CPU usage · %</option><option value="ram_percent">Memory usage · %</option></select></label>
+            <option value="cpu_load">CPU usage · %</option><option value="ram_percent">Memory usage · %</option>
+            <option value="cpu_temperature">CPU temperatures · °C</option></select></label>
           <button id="refresh-status" type="button">Refresh</button>
         </div></div>
       <article><h3 id="reading-title">GPU temperatures · °C</h3><canvas id="gpu-history" role="img" aria-label="Hardware reading over time"></canvas>
         <p id="temperature-note"></p></article>
     </section>
     <section><h2>Hardware inventory</h2><dl id="hardware"></dl></section>
+    <section><h2>Hardware sensors</h2><p id="monitor-provider"></p>
+      <div class="table"><table id="sensor-table" hidden><thead><tr><th>Device</th><th>Sensor</th><th>Reading</th></tr></thead>
+        <tbody id="monitor-sensors"></tbody></table></div>
+    </section>
   </section>
   <section id="results" hidden>
     <header class="dashboard-heading"><div><p class="eyebrow">LIVE MODEL TESTING</p><h1>AI benchmarks</h1>
@@ -67,6 +72,7 @@
           <option value="hf">Hugging Face GGUF</option><option value="modelscope">ModelScope GGUF</option>
           <option value="github">GitHub release GGUF</option></select></label>
         <label>Search <input id="catalog-query" maxlength="100" placeholder="e.g. qwen* or *coder*"></label>
+        <label class="catalog-fit"><input id="catalog-fit" type="checkbox" checked> Fits GPU memory</label>
         <button type="submit">Search</button>
       </form>
       <p class="muted">Use * to browse or match any text, and ? to match one character.</p>
@@ -78,7 +84,11 @@
       <ul id="catalog-selection"></ul><button id="catalog-install" class="primary" type="button" disabled>Download and register</button>
       <p id="catalog-progress" role="status"></p>
     </section>
-    <section class="control-panel"><h2>Installed models</h2><ul id="installed-models"></ul>
+    <section class="control-panel"><h2>Installed models</h2><p id="model-fit-summary" class="muted"></p><ul id="installed-models"></ul>
+      <details id="split-models" hidden><summary>Supported GPU and CPU table placements</summary>
+        <div class="table"><table><thead><tr><th>Model</th><th>VRAM weights</th><th>CPU table</th><th>Runtime</th></tr></thead>
+          <tbody id="split-model-rows"></tbody></table></div>
+        <p>These entries use a separate native llama.cpp configuration.</p></details>
       <label for="model">Model to configure</label><select id="model"></select><p id="resident" class="muted"></p>
     </section>
     <section class="control-panel"><h2>Model load settings</h2>
@@ -126,7 +136,7 @@
       <div id="history" aria-live="polite"></div>
       <p id="chat-notice" role="status"></p>
       <p id="attachment-label" class="muted"></p>
-      <form id="send"><input id="chat-file" type="file" accept="text/*,.json,.py,.js,.ps1,.cs,.log" hidden>
+      <form id="send"><input id="chat-file" type="file" accept="text/*,.json,.py,.js,.ps1,.cs,.log,image/png,image/jpeg,image/webp" hidden>
         <button id="chat-attach" type="button">Attach file</button>
         <textarea id="message" aria-label="Message" placeholder="Message…" required maxlength="12000"></textarea><button type="submit">Send</button></form>
     </div></div>

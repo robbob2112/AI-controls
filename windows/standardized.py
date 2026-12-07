@@ -3,6 +3,7 @@
 import gzip
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import hashlib
+from itertools import cycle
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from cuda_benchmark import NO_WINDOW, engine_env
+import local_workloads
 
 SUITES = {
     "humaneval": ("HumanEval+", "v0.1.10", "HumanEvalPlus-v0.1.10.jsonl", 164,
@@ -26,6 +28,7 @@ SUITES = {
     "bigcodebench": ("BigCodeBench Instruct", "v0.1.4", "bigcodebench-v0.1.4.jsonl", 1140,
                      "ceaf3652bfdc2f445ce5c5dd2585a7b024f68c9aaaa70a2b9a91fcde5edad2e3"),
     "livecodebench": ("LiveCodeBench", "release_v6", "lcb-release-v6", 1055, None),
+    **{key: (name, version, None, count, None) for key, (name, version, count) in local_workloads.PROFILES.items()},
 }
 LIVE_COMMIT = "28fef95ea8c9f7a547c8329f2cd3d32b92c1fa24"
 LIVE_FILES = {
@@ -37,7 +40,7 @@ LIVE_FILES = {
     "test6.jsonl": "bb4c364f71921c4495a6ad15abe1a927350b720009f4933e2e71f8af0f6fd1f5",
 }
 OPTIONS = {"context": (512, 65536, 8192), "max_tokens": (1, 8192, 1024),
-           "seed": (0, 2147483647, 42), "limit": (0, 1140, 0)}
+           "seed": (0, 2147483647, 42), "limit": (0, 1140, 0), "duration": (1, 86400, 3600)}
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -81,7 +84,7 @@ def terminate(process):
 
 
 class EvalPlus:
-    def __init__(self, fixtures, image, distro, bigcode_image=None, live_source=None):
+    def __init__(self, fixtures, image, distro, bigcode_image=None, live_source=None, fixed_fixtures=None):
         if not re.fullmatch(r"(?:docker\.io/)?ganler/evalplus@sha256:[a-f0-9]{64}", image):
             raise ValueError("Use the official EvalPlus container pinned to its published digest")
         if os.name == "nt" and not distro:
@@ -91,6 +94,7 @@ class EvalPlus:
         self.bigcode_image = bigcode_image
         self.live_source = live_source.resolve(strict=True) if live_source else None
         self.live_data = self.fixtures / SUITES["livecodebench"][2]
+        self.fixed_fixtures = fixed_fixtures.resolve(strict=True) if fixed_fixtures else None
         self.docker = ["wsl.exe", "--distribution", distro, "--exec", "docker"] if os.name == "nt" else ["docker"]
         self.distro = distro
         if bigcode_image and not re.fullmatch(
@@ -107,6 +111,9 @@ class EvalPlus:
         for key, (name, version, filename, count, _) in SUITES.items():
             if key == "livecodebench":
                 ready = self.live_source and all((self.live_data / item).is_file() for item in LIVE_FILES)
+            elif key in local_workloads.PROFILES:
+                ready = self.fixed_fixtures and all((self.fixed_fixtures / item).is_file()
+                                                    for item in local_workloads.FILES)
             else:
                 ready = (self.fixtures / (filename + ".gz")).is_file()
                 if key == "bigcodebench":
@@ -203,20 +210,30 @@ class EvalPlus:
             trial = Path(temporary).resolve()
             fixtures = trial / "cache" / "evalplus"
             fixtures.mkdir(parents=True)
-            dataset_file = trial / "dataset.jsonl" if suite == "bigcodebench" else fixtures / filename
-            tasks = self.live_tasks(limit) if suite == "livecodebench" else self.dataset(suite, dataset_file)[:limit]
+            if suite in local_workloads.PROFILES:
+                tasks = local_workloads.tasks(self.fixed_fixtures, suite)[:limit]
+                (trial / "workload.json").write_text(json.dumps(tasks), encoding="utf-8")
+            elif suite == "livecodebench":
+                tasks = self.live_tasks(limit)
+            else:
+                dataset_file = trial / "dataset.jsonl" if suite == "bigcodebench" else fixtures / filename
+                tasks = self.dataset(suite, dataset_file)[:limit]
             shutil.copyfile(Path(__file__).with_name("standardized_grade.py"), trial / "grade.py")
             with (trial / "responses.jsonl").open("w", encoding="utf-8") as stream:
-                self.generate(tasks, stream, server, model, device, flags, threads, config, monitor, progress)
-            progress("Grading generated answers in the offline EvalPlus container")
+                self.generate(tasks, stream, server, model, device, flags, threads, config, monitor, progress,
+                              duration=config["duration"] if suite == "timed" else None)
+            progress("Grading generated answers in the offline container")
             result = self.grade(trial, suite, version, limit != total, monitor.stop)
+        scored = result["scored"]
         return {"runner": "AI Controls standardized coding benchmark", "suite": name, "dataset_version": version,
                 "model": model.name, "backend": device.rstrip("0123456789").lower(), "status": "complete",
-                "scored": result["scored"], "passed": result["passed"], "pass_at_1": 100 * result["passed"] / limit,
-                "subset": limit != total, "settings": config, "publication": "local-only"}
+                "scored": scored, "passed": result["passed"], "pass_at_1": 100 * result["passed"] / scored if scored else None,
+                "subset": limit != total or (suite == "timed" and result.get("coverage", 0) < total),
+                "settings": config, "publication": "local-only",
+                **{key: result[key] for key in ("coverage", "quality", "speed", "completed_requests") if key in result}}
 
     @staticmethod
-    def generate(tasks, stream, server, model, device, flags, threads, config, monitor, progress):
+    def generate(tasks, stream, server, model, device, flags, threads, config, monitor, progress, duration=None):
         port = available_port()
         options = {"-t": str(threads), "-ngl": "99", "-b": "512", "-ub": "512",
                    "-fa": "off", "-ctk": "f16", "-ctv": "f16"}
@@ -225,19 +242,26 @@ class EvalPlus:
                    "--device", device, "-c", str(config["context"]), "-np", "1",
                    *[part for option in options.items() for part in option]]
         process = None
+        deadline = None
+        start = None
         try:
             with ThreadPoolExecutor(max_workers=1) as worker:
-                for index, task in enumerate(tasks, 1):
+                for index, task in enumerate(cycle(tasks) if duration else tasks, 1):
+                    if deadline and time.monotonic() >= deadline:
+                        return
                     if "question" in task:
                         starter = task["starter_code"]
                         prompt = task["question"] + (f"\n\nUse this starter code:\n```python\n{starter}\n```"
                                                      if starter else "\n\nRead from standard input and write to standard output.")
                         prompt += "\nReturn the answer in a Python code block."
+                    elif "kind" in task:
+                        prompt = task["prompt"]
                     else:
                         prompt = "Complete this Python function. Return Python code only.\n\n" + (
                             task.get("instruct_prompt") or task["prompt"])
                     payload = {"model": model.name, "stream": False, "messages": [{"role": "user", "content": prompt}],
-                               "temperature": config["temperature"], "seed": config["seed"], "max_tokens": config["max_tokens"]}
+                               "temperature": config["temperature"], "seed": config["seed"],
+                               "max_tokens": min(task.get("max_tokens", config["max_tokens"]), config["max_tokens"])}
                     for _ in range(3):
                         if monitor.temperature() >= monitor.ceiling:
                             if process:
@@ -248,7 +272,11 @@ class EvalPlus:
                             process = subprocess.Popen(command, env=engine_env([str(server.parent)]), stdin=subprocess.DEVNULL,
                                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
                             EvalPlus.wait_ready(process, port, monitor)
-                        progress(f"Generating answer {index} of {len(tasks)}")
+                        if duration and deadline is None:
+                            start = time.monotonic()
+                            deadline = start + duration
+                        progress(f"Timed workload · {int(time.monotonic() - start)} of {duration}s · request {index}"
+                                 if duration else f"Generating answer {index} of {len(tasks)}")
                         work = worker.submit(api, port, "/v1/chat/completions", payload)
                         response = None
                         try:
@@ -259,6 +287,9 @@ class EvalPlus:
                                 except FutureTimeout:
                                     if work.done():
                                         break
+                                    if deadline and time.monotonic() >= deadline:
+                                        terminate(process)
+                                        return
                                     if monitor.temperature() >= monitor.ceiling:
                                         terminate(process)
                                         process = None
@@ -276,7 +307,7 @@ class EvalPlus:
                         raise RuntimeError("The GPU reached the temperature cutoff on three attempts")
                     answer = response["choices"][0]["message"]["content"] or ""
                     stream.write(json.dumps({"task_id": task["task_id"], "entry_point": task["entry_point"],
-                                             "solution": answer}) + "\n")
+                                             "solution": answer, "timings": response.get("timings", {})}) + "\n")
         finally:
             if process:
                 terminate(process)

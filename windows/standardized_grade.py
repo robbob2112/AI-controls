@@ -1,9 +1,13 @@
 """Run inside the pinned offline EvalPlus container, with only one trial mounted."""
 
 import json
+from decimal import Decimal
 from importlib import import_module
 from itertools import islice
 from pathlib import Path
+import re
+from statistics import median
+import subprocess
 import sys
 
 def evalplus(dataset, version, subset, responses):
@@ -80,15 +84,70 @@ def livecodebench(responses):
     return passed, len(responses)
 
 
+def number(text):
+    matches = re.findall(r"[-+]?\d[\d,]*(?:\.\d+)?", text)
+    return Decimal(matches[-1].replace(",", "")).normalize() if matches else None
+
+
+def quality_passes(case, answer):
+    if case["kind"] == "reasoning":
+        actual = number(answer.rsplit("####", 1)[-1])
+        return actual is not None and actual == number(case["expected"])
+    if case["kind"] == "tools":
+        body = re.search(r"\{.*\}", answer, re.S)
+        try:
+            calls = json.loads(body[0] if body else answer)["tool_calls"]
+        except (ValueError, KeyError, TypeError):
+            return False
+        return calls == case["expected"]
+    block = re.search(r"```(?:python|py)?\s*\n(.*?)```", answer, re.S)
+    candidate = block[1] if block else answer
+    try:
+        result = subprocess.run([sys.executable, "-I", "-"], input=candidate + "\n" + "\n".join(case["tests"]),
+                                text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/tmp",
+                                timeout=5, check=False)
+        return result.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def fixed_workload(responses):
+    tasks = json.loads(Path("workload.json").read_text(encoding="utf-8"))
+    cases = {case["task_id"]: case for case in tasks}
+    quality = {name: {"tested": 0, "passed": 0} for name in ("coding", "reasoning", "tools")}
+    speed = []
+    covered = set()
+    for response in responses:
+        key = response["task_id"]
+        case = cases[key]
+        if case["kind"] == "speed":
+            rate = response["timings"].get("predicted_per_second")
+            if type(rate) in (int, float) and rate > 0:
+                speed.append(rate)
+        elif key not in covered:
+            value = quality[case["kind"]]
+            value["tested"] += 1
+            value["passed"] += quality_passes(case, response["solution"])
+        covered.add(key)
+    return {"passed": sum(value["passed"] for value in quality.values()),
+            "scored": sum(value["tested"] for value in quality.values()),
+            "coverage": len(covered), "quality": quality, "completed_requests": len(responses),
+            "speed": {"generation_tokens_per_second": median(speed) if speed else None, "samples": len(speed)}}
+
+
 if __name__ == "__main__":
     dataset, version, subset = sys.argv[1:]
     responses = [json.loads(line) for line in Path("responses.jsonl").read_text(encoding="utf-8").splitlines()]
-    if dataset == "bigcodebench":
-        passed, scored = bigcodebench(responses)
-    elif dataset == "livecodebench":
-        passed, scored = livecodebench(responses)
+    if dataset in ("fixed", "timed"):
+        result = fixed_workload(responses)
     else:
-        passed, scored = evalplus(dataset, version, subset == "true", responses)
-    if scored != len(responses):
-        raise ValueError("The grader did not score all generated answers")
-    Path("graded.json").write_text(json.dumps({"passed": passed, "scored": scored}), encoding="utf-8")
+        if dataset == "bigcodebench":
+            passed, scored = bigcodebench(responses)
+        elif dataset == "livecodebench":
+            passed, scored = livecodebench(responses)
+        else:
+            passed, scored = evalplus(dataset, version, subset == "true", responses)
+        if scored != len(responses):
+            raise ValueError("The grader did not score all generated answers")
+        result = {"passed": passed, "scored": scored}
+    Path("graded.json").write_text(json.dumps(result), encoding="utf-8")

@@ -43,9 +43,17 @@ With Ollama on `127.0.0.1:11434`, **Model Manager** loads and unloads installed 
 context, keep-alive, and generation settings. It lists local GGUFs separately and can search Ollama, Hugging Face,
 ModelScope, and GitHub. Opening the page does not contact model publishers. Search and download requests
 contact the selected catalog only when you initiate them. Review the model variant before downloading.
+Search accepts `*` and `?`. **Fits GPU memory** is checked by default and can be cleared to browse larger variants.
+Downloadable variants and installed models are filtered using the detected GPU memory
+with 10% reserved for context and runtime buffers. Catalog families are navigation entries. Their versions are
+filtered when opened. Publisher sizes are estimates, and other programs can further reduce available VRAM.
+If a native model uses a CPU-resident lookup table, pass the local registry as `-SplitModels` (Windows) or
+`--split-models` (Linux). Each entry has a `name`, a `gpu_weights` array of verified GGUF paths, and a
+`cpu_tables` array of verified GGUF paths. The registry is local deployment configuration.
 
 **AI Chat** supports manual and size-based model selection, generation overrides, CPU-only mode, local
-instructions, text attachments, transcript downloads, and branching with selected messages. Local chat
+instructions, text attachments, image attachments for compatible vision models, transcript downloads,
+and branching with selected messages. Local chat
 does not request external catalogs or search services during inference.
 
 **Benchmark Control** previews the workloads and settings before queueing a test. It accepts benchmark JSON
@@ -76,9 +84,18 @@ in a `lcb-release-v6` directory under the fixtures directory. Pass a clean
 [reviewed grader checkout](https://github.com/LiveCodeBench/LiveCodeBench/tree/28fef95ea8c9f7a547c8329f2cd3d32b92c1fa24)
 with `-LiveCodeBenchSource` or `--livecodebench-source`. The dataset and grader checkout are mounted read-only.
 
-For NVIDIA CUDA, the installed driver supplies `nvidia-smi`. For Vulkan on Windows, run the open-source
-[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and use the `Identifier`
-of the matching GPU core temperature sensor with `-Backend vulkan -LhmSensor '<identifier>'`. To list candidates:
+If you have the reviewed 99-case workload fixtures, use `-FixedFixtures` or `--fixed-fixtures` to add
+fixed and timed workloads. The folder must contain `mbpp20.json`, `gsm8k50.json`, and `hal-tool20.json`.
+The included runner checks their hashes before use. Tool cases compare requested call text with the fixture
+and execute no tools. Timing uses the local llama.cpp response metrics.
+
+For NVIDIA CUDA, the installed driver supplies `nvidia-smi`. The Windows status page also reads exposed
+temperatures, fan speeds, and other available sensors from the WMI provider of
+[Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases) or
+[Open Hardware Monitor](https://openhardwaremonitor.org/documentation/). Prefer a maintained sensor provider.
+Microsoft identifies the original Open Hardware Monitor's WinRing0 driver as [vulnerable](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/microsoft-defender-antivirus-alert-vulnerabledriver-winnt-winring0).
+For Vulkan on Windows, use the `Identifier` of the matching GPU core temperature sensor with
+`-Backend vulkan -LhmSensor '<identifier>'`. To list candidates from Libre Hardware Monitor:
 
 ```powershell
 Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor |

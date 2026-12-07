@@ -18,6 +18,7 @@ import cuda_benchmark
 from hardware_history import History
 import local_controls
 import model_catalog
+import model_fit
 import standardized
 from local_models import installed
 
@@ -44,6 +45,7 @@ class Benchmarks:
             raise ValueError(f"{self.device} is unavailable in the supplied {prefix} engine")
         self.device_details = devices[self.device]
         self.backend = backend
+        self.gpu_weight_limit = model_fit.capacity(self.device_details.get("gpu_memory_bytes"))
         self.engines = {backend: (self.options.engine, self.device, self.device_details)}
         if self.options.vulkan_engine:
             if backend != "cuda":
@@ -59,7 +61,7 @@ class Benchmarks:
         self.history = History(self.options.reports)
         self.evalplus = (standardized.EvalPlus(self.options.evalplus_fixtures, self.options.evalplus_image,
                                                self.options.evalplus_distro, self.options.bigcodebench_image,
-                                               self.options.livecodebench_source)
+                                               self.options.livecodebench_source, self.options.fixed_fixtures)
                          if self.options.evalplus_fixtures else None)
         records = local_controls.load_settings(self.options.reports / "benchmark-queue.json")
         self.pending = records.get("pending", []) if isinstance(records, dict) else []
@@ -97,7 +99,27 @@ class Benchmarks:
         return json.loads(file.read_text(encoding="utf-8"))
 
     def inventory(self):
-        return installed(self.options.models_dir)
+        models = {}
+        for name, path in installed(self.options.models_dir).items():
+            try:
+                if 0 < model_fit.weights_bytes(path) <= self.gpu_weight_limit:
+                    models[name] = path
+            except OSError:
+                continue
+        return models
+
+    def model_inventory(self):
+        runtime = local_controls.inventory()
+        runtime["models"] = [item for item in runtime["models"] if 0 < item.get("size", 0) <= self.gpu_weight_limit]
+        split = []
+        if self.options.split_models:
+            hardware = local_controls.status(self.options.reports, self.gpu())
+            free = hardware["computer"].get("FreePhysicalMemory")
+            split = model_fit.split_inventory(self.options.split_models, self.gpu_weight_limit, free)
+        return {**runtime, "local_files": sorted({path.name for name, path in self.inventory().items()
+                                                 if not name.startswith("ollama:")}),
+                "split_models": split, "gpu_weight_limit": self.gpu_weight_limit,
+                "settings": local_controls.load_settings(self.options.reports / "windows-model-load.json")}
 
     def state(self):
         models = [{"id": name, "label": name if name.startswith("ollama:") else path.name}
@@ -362,10 +384,7 @@ class Page(BaseHTTPRequestHandler):
                    "/api/status": lambda: local_controls.status(folder, benchmarks.gpu()),
                    "/api/model-download": self.server.downloads.state,
                    "/api/results": lambda: local_controls.results(folder),
-                   "/api/models": lambda: {**local_controls.inventory(),
-                       "local_files": sorted({path.name for name, path in benchmarks.inventory().items()
-                                              if not name.startswith("ollama:")}),
-                       "settings": local_controls.load_settings(folder / "windows-model-load.json")}}
+                   "/api/models": benchmarks.model_inventory}
         if path not in actions:
             self.reply(404, {"error": "Route not found"})
             return
@@ -380,19 +399,19 @@ class Page(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
-            cap = 48_000 if self.path == "/api/model-chat" else 8192
+            cap = 2_850_000 if self.path == "/api/model-chat" else 8192
             if not 0 < length <= cap:
                 raise ValueError("Invalid request size")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Provide a JSON object")
+            benchmarks = self.server.benchmarks
             if self.path == "/api/model-search":
-                self.reply(200, model_catalog.search(data))
+                self.reply(200, model_catalog.search(data, benchmarks.gpu_weight_limit))
                 return
             if self.path == "/api/model-card":
                 self.reply(200, model_catalog.card(data))
                 return
-            benchmarks = self.server.benchmarks
             if self.path == "/api/queue":
                 self.reply(200, benchmarks.change_queue(data.get("id"), data.get("action")))
                 return
@@ -402,7 +421,7 @@ class Page(BaseHTTPRequestHandler):
             if not isinstance(data.get("model"), str):
                 raise ValueError("Select an installed model")
             if self.path == "/api/model-download":
-                result = self.server.downloads.start(data)
+                result = self.server.downloads.start(data, benchmarks.gpu_weight_limit)
             elif self.path == "/api/model-remove":
                 with benchmarks.lock:
                     if benchmarks.current["status"] == "running" or self.server.downloads.state()["status"] in {
@@ -440,7 +459,9 @@ def main():
     parser.add_argument("--evalplus-distro", help="WSL distribution running the Docker daemon on Windows")
     parser.add_argument("--bigcodebench-image", help="Official BigCodeBench grader pinned by digest")
     parser.add_argument("--livecodebench-source", type=Path, help="Reviewed LiveCodeBench grader checkout")
+    parser.add_argument("--fixed-fixtures", type=Path, help="Reviewed fixed and timed workload fixtures")
     parser.add_argument("--models-dir", action="append", type=Path, default=[])
+    parser.add_argument("--split-models", type=Path, help="Local registry of reviewed split GPU and CPU GGUF placements")
     parser.add_argument("--reports", type=Path, default=Path("benchmark-reports"))
     parser.add_argument("--threads", type=int, required=True)
     parser.add_argument("--gpu", type=int, default=0)

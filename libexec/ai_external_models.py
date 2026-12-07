@@ -180,6 +180,7 @@ def lookup(source, term, family, purpose):
             "label": model["label"],
             "url": model["url"],
             "specs": f"{model['size']/2**30:.2f} GiB GGUF",
+            "bytes": model["size"],
             "purpose": purpose(model["label"]),
             "source_file": {"source": source, "family": family},
         }

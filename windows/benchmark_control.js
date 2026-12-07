@@ -6,7 +6,7 @@ let refreshing = false;
 let approvedPlan;
 let replayed = false;
 const codingFields = {context: "coding-context", max_tokens: "coding-tokens",
-  temperature: "coding-temperature", seed: "coding-seed", limit: "coding-limit"};
+  temperature: "coding-temperature", seed: "coding-seed", limit: "coding-limit", duration: "coding-duration"};
 
 async function request(path, data) {
   const response = await fetch(path, data ? {
@@ -25,6 +25,7 @@ function controls() {
   by("optimize-all").disabled ||= coding;
   by("run").textContent = coding ? "Run selected suite" : "Run NormieBench";
   by("coding-settings").hidden = !coding;
+  by("coding-duration-field").hidden = by("suite").value !== "timed";
   by("confirm").disabled = !approvedPlan;
   by("save").disabled = selectedState?.current.model !== model.value;
 }
@@ -71,7 +72,7 @@ async function refresh() {
     if (state.result) {
       const {scores, sweep, report, coding} = state.result;
       by("result").textContent = coding
-        ? `${coding.suite} · ${coding.passed} of ${coding.scored} passed · ${coding.pass_at_1.toFixed(2)}%${coding.subset ? " (subset)" : ""}\nReport: ${report}`
+        ? `${coding.suite} · ${coding.scored ? `${coding.passed} of ${coding.scored} passed · ${coding.pass_at_1.toFixed(2)}%` : "No graded cases"}${coding.subset ? " (subset)" : ""}\nReport: ${report}`
         : [
         `Score ${scores.score.toLocaleString()} · ${scores.basket_seconds} s`,
         `Flags: ${sweep.flags.join(" ") || "NormieBench defaults"}`,
@@ -138,7 +139,8 @@ function preview(optimize, chosenSettings, all = false) {
     cooldown: Number(by("cooldown").value), backend: all ? "all" : backend, suite, coding_settings: codingSettings};
   const description = [
     `${model.selectedOptions[0].textContent} · ${all ? "All installed backends, one at a time" : `${device} · ${backend.toUpperCase()}`}`,
-    ...(coding ? [`${coding.name} ${coding.version}: ${Math.min(codingSettings.limit || coding.tasks, coding.tasks)} of ${coding.tasks} coding tasks.`,
+    ...(coding ? [`${coding.name} ${coding.version}: ${Math.min(codingSettings.limit || coding.tasks, coding.tasks)} of ${coding.tasks} cases.`,
+      ...(suite === "timed" ? [`Repeats cases for ${codingSettings.duration} seconds once the model is ready.`] : []),
       "Generates answers with the local model and grades them in the offline container."]
       : [...selectedState.workloads.map(row => `${row.name}: ${row.prompt_tokens} prompt tokens / ${row.generated_tokens} generated tokens`),
         optimize ? "Sweep batches 128–2048 and f16/q8_0/q4_0 KV caches. Confirm the three fastest configurations."
@@ -216,7 +218,12 @@ function settings() {
     typeof reference[name] === "number" ? Number(by(name).value) : by(name).value]));
 }
 model.onchange = () => { approvedPlan = null; by("preview").hidden = true; loadPreset(); controls(); };
-by("suite").onchange = () => { approvedPlan = null; by("preview").hidden = true; controls(); };
+by("suite").onchange = () => {
+  approvedPlan = null;
+  by("preview").hidden = true;
+  by("coding-tokens").value = ["fixed", "timed"].includes(by("suite").value) ? 2048 : 1024;
+  controls();
+};
 by("backend").onchange = () => {
   model.onchange();
   const {gpu, device} = selectedState.engines[by("backend").value];
@@ -245,6 +252,10 @@ const importAliases = {
   n_threads: "threads", offload: "offload", gpu_layers: "offload", n_gpu_layers: "offload",
   kv: "kv", kv_cache: "kv", cache_type_k: "kv", type_k: "kv", flash: "flash",
   flash_attention: "flash", flash_attn: "flash",
+  context: "coding-context", context_size: "coding-context", n_ctx: "coding-context",
+  temperature: "coding-temperature", seed: "coding-seed", max_tokens: "coding-tokens",
+  suite: "suite", benchmark_suite: "suite", test_suite: "suite", backend: "backend", engine_backend: "backend",
+  model: "model", model_name: "model",
 };
 by("benchmark-json").onchange = async () => {
   const file = by("benchmark-json").files[0];
@@ -266,7 +277,12 @@ by("benchmark-json").onchange = async () => {
       }
       const value = key === "flash" && typeof raw === "boolean" ? (raw ? "on" : "off") : raw;
       const previous = field.value;
-      field.value = typeof value === "object" || value == null ? "" : String(value);
+      const text = typeof value === "object" || value == null ? "" : String(value);
+      if (field.tagName === "SELECT") {
+        const options = [...field.options].filter(option => option.value &&
+          [option.value, option.textContent].some(candidate => candidate.toLowerCase() === text.toLowerCase()));
+        field.value = options.length === 1 ? options[0].value : "";
+      } else field.value = text;
       if (field.value && field.checkValidity()) applied.set(key, value);
       else { field.value = previous; ignored.add(`${name} (unsupported value)`); }
     }
@@ -288,6 +304,10 @@ by("benchmark-json").onchange = async () => {
     visit(input);
     approvedPlan = null;
     by("preview").hidden = true;
+    if (selectedState && applied.has("backend")) {
+      const target = selectedState.engines[by("backend").value];
+      by("gpu").replaceChildren(new Option(target.gpu, target.device));
+    }
     controls();
     notice.textContent = `Applied: ${[...applied.keys()].join(", ") || "none"}. Unmapped: ${[...ignored].slice(0, 25).join(", ") || "none"}${ignored.size > 25 ? ` and ${ignored.size - 25} more` : ""}. Review the settings before running.`;
   } catch (error) { notice.textContent = error.message; }

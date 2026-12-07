@@ -12,17 +12,19 @@ from urllib.error import URLError
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec"))
 import ai_external_models as external
 import ai_remote_models as remote
+import model_fit
 
 from local_controls import ollama, ollama_open
 
 
-def search(data):
+def search(data, gpu_limit=0):
     source = data.get("source")
     term = data.get("query", "")
     family = data.get("family", "")
+    fit_only = data.get("fit_only", True)
     if (not isinstance(source, str) or source not in {"ollama", "hf", *external.SOURCES}
             or not isinstance(term, str) or len(term) > 100
-            or not isinstance(family, str) or len(family) > 200):
+            or not isinstance(family, str) or len(family) > 200 or type(fit_only) is not bool):
         raise ValueError("Select an available catalog and enter a valid search")
     pattern = None
     if not family and any(char in term for char in "*?"):
@@ -38,7 +40,19 @@ def search(data):
         raise ValueError("The selected model catalog is temporarily unavailable") from exc
     if pattern:
         matches = [item for item in matches if fnmatchcase(item["name"].casefold(), pattern)]
-    return {"matches": matches}
+    skipped = 0
+    fits = []
+    for item in matches:
+        if item.get("family") is True:
+            fits.append(item)
+            continue
+        size = model_fit.published_bytes(item)
+        fits_gpu = size <= gpu_limit if size and gpu_limit else None
+        if fits_gpu or not fit_only:
+            fits.append({**item, "bytes": size, "fits_gpu": fits_gpu})
+        else:
+            skipped += 1
+    return {"matches": fits, "hidden": skipped, "gpu_weight_limit": gpu_limit}
 
 
 def card(data):
@@ -65,13 +79,13 @@ class Downloads:
         with self.lock:
             self.current.update(status=status, completed=completed, total=total, **details)
 
-    def start(self, data):
+    def start(self, data, gpu_limit):
         source = data.get("source")
         name = data.get("model")
         family = data.get("family")
         if not isinstance(name, str) or not isinstance(family, str):
             raise ValueError("Choose a catalog model variant first")
-        allowed = search({"source": source, "family": family})["matches"]
+        allowed = search({"source": source, "family": family}, gpu_limit)["matches"]
         if not any(not item.get("family") and item["name"] == name for item in allowed):
             raise ValueError("Choose a model variant from the specified catalog")
         with self.lock:

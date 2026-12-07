@@ -1,5 +1,6 @@
 """Host status, saved reports, and local model runtime controls."""
 
+import base64
 from datetime import datetime, timezone
 import json
 import os
@@ -120,7 +121,21 @@ def model_action(action, model, data, settings_path, client):
             or any(not isinstance(item, dict) or item.get("role") not in {"user", "assistant", "system"}
                    or not isinstance(item.get("content"), str) for item in messages)):
         raise ValueError("Enter a local chat message")
+    if sum(len(item["content"].encode("utf-8")) for item in messages) > 48_000:
+        raise ValueError("The text in this chat request is too large")
     request["messages"] = [{"role": item["role"], "content": item["content"]} for item in messages]
+    attachment = data.get("image")
+    if attachment is not None:
+        if not isinstance(attachment, str) or len(attachment) > 2_800_000 or messages[-1]["role"] != "user":
+            raise ValueError("Use a PNG, JPEG, or WebP attachment under 2 MB")
+        try:
+            image = base64.b64decode(attachment, validate=True)
+        except ValueError as exc:
+            raise ValueError("Invalid image attachment") from exc
+        if not (image.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+                or (image.startswith(b"RIFF") and image[8:12] == b"WEBP")):
+            raise ValueError("Use a PNG, JPEG, or WebP attachment")
+        request["messages"][-1]["images"] = [attachment]
     options = data.get("options", {})
     if (not isinstance(options, dict) or options.keys() - CHAT_OPTIONS.keys()
             or any(type(value) not in ((int, float) if name == "temperature" else (int,))
@@ -178,7 +193,8 @@ def results(folder):
                             "time": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
                             "status": report.get("status", "complete"),
                             "score": score.get("score"), "seconds": score.get("basket_seconds"),
-                            "generation_rate": score.get("generation_tokens_per_second"),
+                            "generation_rate": score.get("generation_tokens_per_second") or report.get("speed", {}).get(
+                                "generation_tokens_per_second"),
                             "prompt_rate": score.get("prompt_tokens_per_second"),
                             "suite": report.get("suite", "NormieBench"), "pass_at_1": report.get("pass_at_1"),
                             "subset": report.get("subset", False),
@@ -196,18 +212,42 @@ def temperature_file(path):
 
 def libre_temperature(sensor):
     script = ("$ErrorActionPreference = 'Stop'; "
-              "Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor | "
+              "foreach ($provider in 'LibreHardwareMonitor','OpenHardwareMonitor') { "
+              "$row = Get-CimInstance -Namespace ('root/' + $provider) -ClassName Sensor -ErrorAction SilentlyContinue | "
               "Where-Object { $_.Identifier -eq $env:AI_CONTROLS_GPU_SENSOR -and $_.SensorType -eq 'Temperature' } | "
-              "ForEach-Object { $_.Value.ToString([Globalization.CultureInfo]::InvariantCulture) }")
+              "Select-Object -First 1; if ($null -ne $row.Value) { "
+              "$row.Value.ToString([Globalization.CultureInfo]::InvariantCulture); break } }")
     value = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                                     text=True, timeout=12, creationflags=NO_WINDOW,
                                     env={**os.environ, "AI_CONTROLS_GPU_SENSOR": sensor}).strip()
     if not value:
-        raise ValueError("LibreHardwareMonitor did not report the configured GPU sensor")
+        raise ValueError("Open Hardware Monitor and Libre Hardware Monitor did not report the configured GPU sensor")
     return float(value)
 
 
+def windows_sensors():
+    provider_query = (
+        "foreach ($provider in 'LibreHardwareMonitor','OpenHardwareMonitor') { "
+        "$namespace = 'root/' + $provider; "
+        "$readings = @(Get-CimInstance -Namespace $namespace -ClassName Sensor -ErrorAction SilentlyContinue | "
+        "Where-Object { $null -ne $_.Value -and $_.SensorType -in 'Temperature','Load','Fan','Voltage','Power','Clock',"
+        "'Data','SmallData','Throughput','Control','Level' } | "
+        "Select-Object -First 240 Parent,Name,SensorType,Value); "
+        "if ($readings.Count) { "
+        "[pscustomobject]@{provider=$provider; sensors=$readings} | ConvertTo-Json -Depth 4 -Compress; break } }"
+    )
+    try:
+        output = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", provider_query],
+                                         text=True, timeout=8, creationflags=NO_WINDOW).strip()
+        if output:
+            return json.loads(output)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return {"provider": None, "sensors": []}
+
+
 def status(folder, gpu):
+    sensors = {"provider": None, "sensors": []}
     if os.name == "nt":
         script = (
             '$machine = Get-CimInstance Win32_ComputerSystem; $osInfo = Get-CimInstance Win32_OperatingSystem; '
@@ -219,6 +259,7 @@ def status(folder, gpu):
         )
         computer = json.loads(subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                                                      text=True, timeout=12, creationflags=NO_WINDOW))
+        sensors = windows_sensors()
     else:
         def hardware_value(name):
             path = Path("/sys/class/dmi/id") / name
@@ -226,6 +267,11 @@ def status(folder, gpu):
 
         computer = {"Manufacturer": hardware_value("sys_vendor"), "Model": hardware_value("product_name"),
                     "TotalPhysicalMemory": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")}
+        memory = Path("/proc/meminfo")
+        if memory.is_file():
+            available = re.search(r"^MemAvailable:\s+(\d+)\s+kB", memory.read_text(), re.MULTILINE)
+            if available:
+                computer["FreePhysicalMemory"] = 1024 * int(available[1])
     disk = shutil.disk_usage(folder)
     return {"host": socket.gethostname(), "os": platform.platform(), "gpu": gpu, "computer": computer,
-            "disk_free": disk.free, "disk_total": disk.total, "ollama": inventory()}
+            "disk_free": disk.free, "disk_total": disk.total, "ollama": inventory(), "monitor": sensors}

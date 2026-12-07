@@ -12,6 +12,7 @@ let activeThread;
 let sending = false;
 let runningChat;
 let attachment;
+let attachedImage;
 const chatDefaults = "ai-controls-chat-preferences";
 
 async function api(path, data) {
@@ -53,6 +54,18 @@ async function status() {
     const group = document.createElement("div");
     group.append(element("dt", name), element("dd", value));
     return group;
+  }));
+  const monitor = state.monitor || {sensors: []};
+  by("sensor-table").hidden = !monitor.sensors.length;
+  by("monitor-provider").textContent = monitor.provider ? `${monitor.provider} · ${monitor.sensors.length} readings`
+    : "A compatible Windows hardware monitor is unavailable.";
+  const units = {Temperature: "°C", Load: "%", Fan: "RPM", Power: "W", Voltage: "V", Clock: "MHz",
+    Data: "GB", SmallData: "MB", Throughput: "B/s", Control: "%", Level: "%"};
+  by("monitor-sensors").replaceChildren(...monitor.sensors.filter(sensor => Number.isFinite(sensor.Value)).map(sensor => {
+    const row = document.createElement("tr");
+    row.append(...[sensor.Parent, sensor.Name, `${host.format(sensor.Value)} ${units[sensor.SensorType] || ""}`]
+      .map(value => element("td", value)));
+    return row;
   }));
   if (Date.now() - historyUpdated >= 30_000) {
     await loadHistory();
@@ -191,6 +204,15 @@ async function models() {
   if (modelState.models.some(item => item.name === value)) select.value = value;
   if (page === "models") {
     if (!modelState.available) notice.textContent = modelState.message;
+    by("model-fit-summary").textContent = modelState.gpu_weight_limit
+      ? `Showing weights up to ${memory(modelState.gpu_weight_limit)}. The remaining VRAM is reserved for runtime buffers and context.`
+      : "GPU memory capacity is unavailable.";
+    by("split-models").hidden = !modelState.split_models?.length;
+    by("split-model-rows").replaceChildren(...(modelState.split_models || []).map(item => {
+      const row = document.createElement("tr");
+      row.append(...[item.name, memory(item.gpu_bytes), memory(item.cpu_bytes), item.source].map(value => element("td", value)));
+      return row;
+    }));
     by("installed-models").replaceChildren(...modelState.models.map(item => {
       const row = element("li", `${item.name} · ${memory(item.size)} `);
       const remove = element("button", "Remove");
@@ -213,6 +235,7 @@ async function models() {
 
 let catalogSelection = null;
 let catalogRequest = 0;
+let catalogFamily;
 function showCatalogSelection() {
   const list = by("catalog-selection");
   list.replaceChildren();
@@ -228,6 +251,7 @@ function showCatalogSelection() {
 }
 
 async function lookupCatalog(family = "") {
+  catalogFamily = family;
   const request = ++catalogRequest;
   const source = by("catalog-source").value;
   const feedback = by("catalog-status");
@@ -243,13 +267,16 @@ async function lookupCatalog(family = "") {
   by("catalog-results").replaceChildren();
   feedback.textContent = "Searching the selected public catalog…";
   try {
-    const {matches} = await api("/api/model-search", {source, query: by("catalog-query").value, family});
+    const {matches, hidden} = await api("/api/model-search", {source, query: by("catalog-query").value,
+      family, fit_only: by("catalog-fit").checked});
     if (request !== catalogRequest) return;
     feedback.textContent = matches.length ? (family || "Choose a model family to see its versions.") : "No matching models.";
+    if (hidden) feedback.textContent += ` ${hidden} variants skipped because size was unavailable or exceeded the GPU budget.`;
     by("catalog-results").replaceChildren(...matches.map(match => {
       const row = document.createElement("li");
       const open = element("button", match.family === true ? match.name : `Review ${match.label || match.name}`);
       open.type = "button";
+      open.disabled = match.family !== true && match.fits_gpu !== true;
       open.onclick = () => {
         if (match.family === true) lookupCatalog(match.name);
         else {
@@ -258,6 +285,8 @@ async function lookupCatalog(family = "") {
         }
       };
       row.append(open, " ", element("span", [match.purpose, match.specs].filter(Boolean).join(" · ")));
+      if (match.family !== true && match.fits_gpu !== true) row.append(" ", element("strong",
+        match.fits_gpu === false ? "Exceeds GPU memory budget" : "GPU fit unknown"));
       if (match.description) row.append(element("p", match.description));
       if (match.url?.startsWith("https://")) {
         const link = element("a", "Publisher");
@@ -284,6 +313,7 @@ async function downloadStatus() {
 
 by("catalog-search").onsubmit = event => { event.preventDefault(); lookupCatalog(); };
 by("catalog-back").onclick = () => lookupCatalog();
+by("catalog-fit").onchange = () => { if (catalogFamily !== undefined) lookupCatalog(catalogFamily); };
 by("catalog-install").onclick = async () => {
   by("catalog-install").disabled = true;
   try {
@@ -319,6 +349,7 @@ function saveChats() {
 function openChat(index) {
   activeThread = index;
   attachment = null;
+  attachedImage = null;
   by("attachment-label").textContent = "";
   const model = threads[index]?.model;
   if (modelState?.models.some(item => item.name === model)) by("chat-model").value = model;
@@ -355,6 +386,7 @@ function renderChat() {
   by("chat-route").disabled = sending;
   by("send").querySelector('button[type="submit"]').disabled = sending || !modelState?.models.length;
   by("chat-stop").disabled = !sending;
+  by("chat-attach").disabled = sending;
   for (const id of ["chat-transcript", "chat-branch", "chat-delete"]) by(id).disabled = sending || activeThread === undefined;
 }
 
@@ -442,6 +474,20 @@ by("chat-attach").onclick = () => by("chat-file").click();
 by("chat-file").onchange = async () => {
   const file = by("chat-file").files[0];
   if (!file) return;
+  attachment = null;
+  attachedImage = null;
+  by("attachment-label").textContent = "";
+  if (["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    if (file.size > 2_000_000) { by("chat-notice").textContent = "Choose an image under 2 MB."; return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      attachedImage = String(reader.result).split(",", 2)[1];
+      by("attachment-label").textContent = `${file.name} · sent with the next reply request`;
+    };
+    reader.onerror = () => { by("chat-notice").textContent = "The attachment could not be read."; };
+    reader.readAsDataURL(file);
+    return;
+  }
   if (file.size > 20_000) {
     by("chat-notice").textContent = "Choose a text file under 20 KB.";
     return;
@@ -488,7 +534,7 @@ by("send").onsubmit = async event => {
   renderChat();
   try {
     chatNotice.textContent = "Waiting for the local model…";
-    const result = await api("/api/model-chat", payload());
+    const result = await api("/api/model-chat", {...payload(), image: attachedImage ?? undefined});
     if (result.stopped) { chatNotice.textContent = "Reply stopped."; return; }
     if (activeThread === undefined) activeThread = threads.length;
     threads[activeThread] = {...threads[activeThread], model, settings,
@@ -497,6 +543,7 @@ by("send").onsubmit = async event => {
     by("chat-file").value = "";
     by("attachment-label").textContent = "";
     attachment = null;
+    attachedImage = null;
     chatNotice.textContent = "";
     saveChats();
   } catch (error) { chatNotice.textContent = error.message; }
