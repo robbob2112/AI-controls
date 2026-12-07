@@ -4,6 +4,7 @@ import argparse
 from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import sha256
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -431,11 +432,24 @@ class Page(BaseHTTPRequestHandler):
             except (OSError, ValueError) as error:
                 self.reply(503, {"error": str(error)})
             return
+        if path == "/api/cn-tripwire":
+            self.reply(200, local_controls.tripwire_status(folder))
+            return
         if path in assets:
             filename, media_type = assets[path]
             body = Path(__file__).with_name(filename).read_bytes()
             if path in routes:
                 body = body.replace(b"{{PAGE}}", routes[path].encode("ascii"))
+            if path == "/status":
+                try:
+                    peer = local_controls.load_settings(folder / "cn-tripwire-peer.json").get("url", "")
+                    target = urlsplit(peer)
+                    if (target.scheme in {"http", "https"} and IPv4Address(target.hostname).is_private
+                            and not target.username and not target.password and target.path == "/api/cn-tripwire"
+                            and not target.query and not target.fragment):
+                        body = body.replace(b'data-peer=""', f'data-peer="{escape(peer, quote=True)}"'.encode("ascii"))
+                except (AttributeError, OSError, ValueError, TypeError):
+                    pass
             self.reply(200, body, media_type)
             return
         if path.startswith("/reports/"):

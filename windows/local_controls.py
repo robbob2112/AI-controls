@@ -217,6 +217,21 @@ def report_path(folder, filename):
     return path
 
 
+def tripwire_status(folder):
+    try:
+        state = load_settings(folder / "cn-tripwire-status.json")
+        if not isinstance(state.get("active"), bool) or not 0 <= time.time() - state["checked_at"] < 90:
+            return {"active": None, "latest": None}
+        latest = state.get("latest")
+        if isinstance(latest, dict) and latest.get("direction") == "Outbound":
+            timestamp = latest.get("time")
+            if isinstance(timestamp, (int, float)) and math.isfinite(timestamp):
+                return {"active": state["active"], "latest": {"time": timestamp, "direction": latest["direction"]}}
+        return {"active": state["active"], "latest": None}
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        return {"active": None, "latest": None}
+
+
 def results(folder):
     records = []
     for path in sorted(folder.glob("normiebench-*.json"), key=lambda path: path.stat().st_mtime, reverse=True):

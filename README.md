@@ -23,6 +23,12 @@ To apply existing global chat instructions on the host itself, place a UTF-8 `ch
 in the reports directory. Use a `preferences` array of strings and an `instructions` string. Keep this
 file outside source control. Open AI Chat directly on that host to use the private preferences. Other
 LAN clients can supply their own browser-specific instructions.
+
+Status displays the local China tripwire when a local monitor publishes `cn-tripwire-status.json`
+in the reports directory. To display a peer's alert alongside it, set its private IPv4
+`/api/cn-tripwire` URL in the `url` property of `cn-tripwire-peer.json`. The peer must allow the
+Status page's origin for this endpoint. The indicator marks enforcement unverified when it has no
+fresh data.
 Linux BMC cooling and the authenticated multi-host gateway are configured separately.
 
 On Windows, install Python 3.12 or later with its `py` launcher, your GPU driver, and optionally Ollama.

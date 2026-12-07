@@ -24,6 +24,8 @@
         <span id="health" role="status">Loading sensors…</span></div>
     </header>
     <p id="alien-history-mode" class="history-mode following" role="status">Loading live graph status…</p>
+    <p id="china-tripwire-status" class="history-mode" data-peer="" role="status" hidden></p>
+    <p id="china-tripwire-peer" class="history-mode" role="status" hidden></p>
     <aside id="benchmark-thermal-notice" class="benchmark-thermal-notice" role="status" hidden>
       <strong id="benchmark-thermal-title"></strong>
       <span id="benchmark-thermal-message"></span>
@@ -193,7 +195,6 @@
           <fieldset disabled><legend>Testing &amp; deployment</legend>
             <label><input type="checkbox"> Read local web and test pages</label>
             <label><input type="checkbox"> Use the isolated PostgreSQL database</label>
-            <label><input type="checkbox"> Deploy configured test projects</label>
             <label><input type="checkbox"> Use the hardware lab VM</label>
             <label><input type="checkbox"> Allow automatic lab deployment</label>
             <label><input type="checkbox"> Use the Android test emulator</label>

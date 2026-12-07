@@ -118,6 +118,29 @@ async function status() {
   }
 }
 
+async function chinaTripwireNotice() {
+  const node = by("china-tripwire-status");
+  const rows = [[node, location.hostname === "127.0.0.1" ? "This host" : by("device-host").textContent,
+    "/api/cn-tripwire"]];
+  if (node.dataset.peer) rows.push([by("china-tripwire-peer"), "HAL", node.dataset.peer]);
+  await Promise.all(rows.map(async ([banner, hostName, url]) => {
+    let state;
+    try { state = await api(url); } catch {}
+    const event = state?.latest;
+    const active = state?.active === true;
+    const label = (hostName ? hostName + " · " : "") + "China tripwire";
+    const message = event
+      ? label + " · " + event.direction + " traffic blocked at " + new Date(event.time * 1000).toLocaleString()
+        + (active ? "" : " · enforcement inactive")
+      : active ? label + " active · No outbound blocks logged"
+        : state?.active === false ? label + " inactive" : label + " enforcement unverified";
+    banner.classList.toggle("warning", Boolean(event) || !active);
+    banner.classList.toggle("following", active && !event);
+    if (banner.textContent !== message) banner.textContent = message;
+    banner.hidden = false;
+  }));
+}
+
 const historyState = {sensors: [], zoom: null, hidden: new Set(), hideLegends: false, drag: null, revision: 0};
 const graphColors = ["#75d5bf", "#e9ac78", "#83baf1", "#eb95ad", "#bfb0ea", "#b6ca78"];
 
@@ -952,6 +975,8 @@ const refresh = {status, results: reports, models, chat: models}[page];
 refresh().catch(error => { notice.textContent = error.message; });
 if (page === "models") downloadStatus();
 if (page === "status") {
+  chinaTripwireNotice();
+  setInterval(chinaTripwireNotice, 10000);
   by("refresh-status").onclick = () => {
     historyUpdated = 0;
     status().catch(error => { notice.textContent = error.message; });
