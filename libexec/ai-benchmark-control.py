@@ -6,6 +6,7 @@ from pathlib import Path
 import ai_bench_tuning as tuning
 from ai_remote_models import lookup, model_card, model_purpose, variant_description
 import ai_external_models as external_sources
+from ai_catalog_fit import catalog_query, filter_models
 from ai_model_catalog import LITTLEBIT_MODEL as LITTLEBIT, NATIVE_PREFIX, installed_models, native_models
 spec=importlib.util.spec_from_file_location('worker','/usr/local/libexec/ai-benchmark-queue.py')
 worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
@@ -380,19 +381,29 @@ def dispatch(data):
     if operation=='reorder':return reorder(data)
     if operation=='terminate':return terminate(data)
     if operation=='model-delete':return delete_models(data)
-    if operation in ('model-card','model-search') and data.get('source') in external_sources.SOURCES:
-        source=data['source']
-        family=data.get('family','')
-        term=data.get('query','')
-        if not isinstance(family,str) or not isinstance(term,str) or len(term)>100:
+    if operation in ('model-card', 'model-search'):
+        source, family = data.get('source'), data.get('family', '')
+        if not isinstance(source, str) or not isinstance(family, str) or len(family) > 200:
             raise ValueError('Invalid catalog search')
-        if operation=='model-card':return {'description':external_sources.card(source,family)}
-        matches=external_sources.lookup(source,term,family,model_purpose)
-        for item in matches:
-            if not item.get('family'):item['description']=variant_description(item['label'])
-        return {'matches':matches}
-    if operation=='model-card':return {'description':model_card(data)}
-    if operation=='model-search':return {'matches':lookup(data)}
+        if operation == 'model-card':
+            return {'description': external_sources.card(source, family) if source in external_sources.SOURCES else model_card(data)}
+        term, pattern = catalog_query(data.get('query', ''))
+        fit_only = data.get('fit_only', True)
+        if type(fit_only) is not bool:
+            raise ValueError('Choose whether to filter by GPU memory')
+        if source in external_sources.SOURCES:
+            matches = external_sources.lookup(source, term, family, model_purpose)
+            for item in matches:
+                if not item.get('family'):
+                    item['description'] = variant_description(item['label'])
+        else:
+            matches = lookup({**data, 'query': term})
+        if family:
+            import normiebench_control
+            devices = normiebench_control.gpus()
+        else:
+            devices = []
+        return filter_models(matches, None if family else pattern, fit_only, devices)
     if operation=='pull':
         names=data.get('models',[data.get('model')])
         if (not isinstance(names,list) or not 1<=len(names)<=12 or

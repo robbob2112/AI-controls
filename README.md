@@ -29,6 +29,11 @@ The app listens on loopback, uses local model files, and writes reports to the s
 
 ## Linux dependencies
 
+Model Control supports `*` and `?` in its search. **Fits GPU memory** is enabled by default and uses the detected
+GPU sizes with a 10% reserve. Versions may fit one GPU or a supported two-GPU Vulkan split.
+To enable a reviewed alternate SYCL or CPU llama.cpp build for NormieBench, set `AI_CONTROLS_ALT_SYCL_ENGINE`
+to its absolute `llama-bench` path in both the benchmark broker and queue worker environments.
+
 | Component | Required on the target Linux host |
 | --- | --- |
 | Dashboard and AI Chat | Python 3.12+, SQLite, the dashboard and gateway source, and locally provisioned HTTPS certificate and key. Linux exposes hardware readings through sysfs and procfs. |

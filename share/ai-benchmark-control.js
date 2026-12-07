@@ -544,6 +544,7 @@ function selection() {
   const selected = value==="both"||value==="compare" ? Object.values(pci) : (address ? [address] : []);
   const data = {
     model:model.value, backend:backend.value, gpus:selected, compare:value==="compare",
+    engine_build:by("normie-engine-build").value || "default",
     ...fanTuning(),
     placement:by("placement").value, cooldown_seconds: Number(by("cooldown").value)*60,
     not_before: by("placement").value!=="now" ? scheduled(by("schedule").value) : null,
@@ -646,6 +647,15 @@ function sharedChoices() {
   if (!backend.value || backend.selectedOptions[0]?.disabled) {
     backend.value=Array.from(backend.options).find(option=>!option.disabled)?.value||"";
   }
+  const buildOptions = catalog?.engine_builds?.[backend.value] || [];
+  const build = by("normie-engine-build");
+  if ([...build.options].map(option=>option.value).join("|") !== buildOptions.map(item=>item.id).join("|")) {
+    const previous = build.value;
+    build.replaceChildren(...buildOptions.map(item=>new Option(
+      item.label+(item.id==="default"?" · default":""),item.id)));
+    build.value = buildOptions.some(item=>item.id===previous) ? previous : "default";
+  }
+  by("normie-engine-build-row").hidden=!normie||buildOptions.length<2;
   showTuningChoices(evalRun);
   for (const [key, hidden] of [["gpu_layers",!normie||backend.value==="cpu"],["load_mode",!normie]]) {
     const field = by("normie-knob-"+key);
@@ -674,7 +684,7 @@ function sharedChoices() {
   }
 }
 configure=sharedChoices;
-for (const id of ["model","gpu","backend","suite","placement"]) by(id).onchange=()=>{
+for (const id of ["model","gpu","backend","suite","placement","normie-engine-build"]) by(id).onchange=()=>{
   if (["model","backend","suite"].includes(id)) clearTuningOverrides();
   clearPlan();
   sharedChoices();

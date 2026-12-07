@@ -9,6 +9,7 @@ let installed = new Set(),
   requestNumber = 0,
   pullBusy = true,
   submitting = false;
+let currentSearch;
 async function api(data) {
   const response = await fetch(
     "/llama/benchmark-control/api",
@@ -73,7 +74,9 @@ function modelRow(model, review = false) {
   li.append(link);
   const specs = document.createElement("span");
   specs.className = "specs";
-  specs.textContent = [model.purpose, model.specs, installed.has(model.name) ? "Installed" : ""]
+  const fit = {single: "Fits one GPU", "vulkan-split": "Fits a two-GPU Vulkan split",
+    "too-large": "Exceeds GPU budget", unknown: "GPU fit unknown"}[model.fit];
+  specs.textContent = [model.purpose, model.specs, fit, installed.has(model.name) ? "Installed" : ""]
     .filter(Boolean)
     .join(" · ");
   li.append(specs);
@@ -99,6 +102,7 @@ function renderChoices() {
     : "Download and register";
 }
 async function lookup(family = "", familySpecs = "", purpose = "") {
+  currentSearch = [family, familySpecs, purpose];
   const number = ++requestNumber;
   el("backToSearch").hidden = !family;
   el("modelCard").hidden = !family;
@@ -137,6 +141,7 @@ async function lookup(family = "", familySpecs = "", purpose = "") {
       query: el("query").value.trim(),
       family,
       purpose,
+      fit_only: el("catalog-fit").checked,
     });
     if (number !== requestNumber) return;
     matches = result.matches;
@@ -147,6 +152,8 @@ async function lookup(family = "", familySpecs = "", purpose = "") {
       : family
         ? "No supported local versions found."
         : "No matching models found.";
+    if (result.hidden) el("matchesStatus").textContent +=
+      ` ${result.hidden} variants hidden by the GPU memory check.`;
     renderChoices();
   } catch (error) {
     if (number === requestNumber) el("matchesStatus").textContent = error.message;
@@ -260,6 +267,7 @@ el("source").onchange = () => {
   renderChoices();
   lookup();
 };
+el("catalog-fit").onchange = () => { if (currentSearch) lookup(...currentSearch); };
 el("install").onclick = async () => {
   submitting = true;
   renderChoices();

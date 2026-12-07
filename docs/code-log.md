@@ -27,3 +27,8 @@ Published the dashboard page and read-only route for standardized coding benchma
 
 - Added a model-only optimization sweep in Benchmark Control. The local queue compares Vulkan and SYCL on detected hardware and can save each backend’s fastest stable settings for that model.
 - Added a loopback Benchmark Control page for Windows 11 with local GGUF selection, CUDA sweeps, GPU temperature pause and retry, local JSON reports, and saved model presets.
+
+## 2026-12-06 — Catalog fit and engine selection
+
+- Added wildcard model search and an enabled-by-default fit filter to HAL Model Control. Version sizes are compared with measured single-GPU and supported Vulkan split capacity.
+- Added a reviewed alternate llama.cpp build to the NormieBench plan and queue. Preview fingerprints include the selected binary.
