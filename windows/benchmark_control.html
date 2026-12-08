@@ -23,7 +23,7 @@
       <label>GPU<select id="gpu" aria-label="GPU"></select></label>
       <label>Backend<select id="backend" aria-label="Backend"></select></label>
       <label id="engine-build-field" hidden>llama.cpp build<select id="engine-build"></select></label>
-      <label>Test suite<select id="suite"><option value="normiebench">NormieBench</option></select></label>
+      <label>Test suite<select id="suite" aria-describedby="suite-setup"><option value="normiebench">NormieBench</option></select></label>
       <label>Queue placement <select id="placement"><option value="now">Next available</option>
         <option value="start">Start of queue</option><option value="end">End of queue</option></select></label>
       <label>Earliest start <input id="earliest" type="datetime-local"></label>
@@ -32,6 +32,10 @@
         <option value="20">Toward starting temperature · up to 20 min</option>
         <option value="30">Toward starting temperature · up to 30 min</option></select></label>
     </div>
+    <details id="suite-setup" hidden>
+      <summary>Requirements for unavailable suites</summary>
+      <ul id="suite-requirements"></ul>
+    </details>
     <details open>
       <summary>Advanced backend settings</summary>
       <form id="manual">

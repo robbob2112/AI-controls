@@ -1,5 +1,11 @@
 # Development log
 
+## 2026-12-08 — Windows benchmark setup
+
+- List all supported coding suites and explain which grader or fixtures need setup. Keep unavailable suites out of imported and queued plans.
+- Resolve a supported Python before downloading an engine. Add explicit Python and GPU name arguments for Windows systems with older interpreters or mixed Vulkan adapters.
+- Document startup with a pinned engine and selection of a Radeon temperature sensor from either WMI or the Libre Hardware Monitor CSV.
+
 ## 2026-12-07 — Alien benchmark results
 
 - Grouped Results by date with outcome filters, visible failure reasons, and report details and downloads.

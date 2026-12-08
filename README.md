@@ -39,6 +39,9 @@ Public web requests check those addresses before connecting. This applies to cha
 Linux BMC cooling and the authenticated multi-host gateway are configured separately.
 
 On Windows, install Python 3.12 or later with its `py` launcher, your GPU driver, and optionally Ollama.
+The launcher checks the Python version before downloading an engine. If `py -3` points to an older
+installation, it tries `py -3.12`. Use `-Python 'C:\path\to\python.exe'` to select an installed
+Python 3.12 or newer explicitly.
 For CPU, motherboard, and storage sensor graphs, install
 [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases)
 with the signed [PawnIO driver](https://pawnio.eu/). Start Libre Hardware Monitor so AI Controls
@@ -53,6 +56,18 @@ uses the detected physical CPU core count, and starts the local page:
 Omit `-StartOllama` if you don't use Ollama, or pass `-Engine 'C:\tools\llama.cpp\llama-bench.exe'`
 instead of `-GetEngine` to use an existing reviewed engine. `-ModelsDirectory` is only needed for additional
 GGUF folders. Installed Ollama and LM Studio weights are discovered automatically.
+
+On a Windows PC with both integrated graphics and a Radeon, select the discrete adapter by name:
+
+```powershell
+.\windows\Start-AIControls.ps1 -GetEngine -Backend vulkan -GpuName 'R9700'
+```
+
+The launcher matches the name reported by the engine. A unique name stays tied to the physical
+adapter when the Vulkan device order changes. For a background task, use the same Windows account
+and pass `-Engine` with the already verified local engine instead of downloading a release at boot.
+Keep the foreground instance closed when testing the background task so it can bind the same port.
+Confirm the selected device and temperature on Status after it starts.
 
 On Linux, install Python 3.12+, `lscpu`, a reviewed `llama-bench` build, and optionally Ollama. The launcher
 finds the engine in `PATH`. Set `AI_CONTROLS_LLAMA_BENCH` to an absolute engine path to override it.
@@ -92,6 +107,10 @@ the selected backend has multiple builds on the detected GPU. The configured def
 until you choose another build. Reports record the chosen build.
 
 ### Standardized coding suites on the portable pages
+
+Benchmark Control lists the supported suites and shows the setup requirements for unavailable
+suites. NormieBench can run once a compatible local model, engine, and GPU temperature source
+are ready. The coding suites become selectable after their required datasets and graders are configured.
 
 Install Docker on Linux or in a WSL distribution. Pre-pull the reviewed [official EvalPlus grader](https://github.com/evalplus/evalplus#code-correctness-evaluation-humaneval-or-mbpp)
 and use the image's immutable `repo@sha256:…` reference. Save the official [HumanEval+ dataset](https://github.com/evalplus/humanevalplus_release/releases/tag/v0.1.10)
@@ -136,8 +155,11 @@ Get-CimInstance -Namespace root/OpenHardwareMonitor -ClassName Sensor |
 
 If your release publishes to `root/LibreHardwareMonitor`, use that namespace in the same query.
 If the app displays readings that WMI does not publish correctly, turn on **Options → Log Sensors**
-in Libre Hardware Monitor and pass its folder with `-LhmLogDirectory`. AI Controls will use a fresh
-sensor CSV log when available.
+in Libre Hardware Monitor and pass the folder that contains its CSV with `-LhmLogDirectory`.
+Use `-LhmSensor` for the discrete GPU Core identifier, including when the reading comes from the CSV.
+To find it without WMI, start with `-LhmLogDirectory`, then inspect the temperature sensors returned by
+`http://127.0.0.1:8765/api/status` under `monitor.sensors`. Restart with the selected identifier to enable
+Vulkan benchmarking. Keep Libre Hardware Monitor running and confirm the live temperature in Status.
 Open Status and select a reading from **Hardware monitor sensors** in the history chart. The sensors
 that appear depend on which readings the driver exposes for your hardware.
 

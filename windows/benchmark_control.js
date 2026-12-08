@@ -36,6 +36,7 @@ async function refresh() {
   try {
     const state = await request("/api/state");
     state.coding_suites ??= {};
+    state.coding_suite_catalog ??= state.coding_suites;
     if (JSON.stringify(state.models) !== JSON.stringify(selectedState?.models)) {
       const selected = model.value;
       model.replaceChildren(new Option("Choose a model", ""), ...state.models.map(item => new Option(item.label, item.id)));
@@ -46,11 +47,29 @@ async function refresh() {
         return li;
       }));
     }
-    if (!selectedState || JSON.stringify(Object.keys(state.coding_suites)) !== JSON.stringify(Object.keys(selectedState.coding_suites))) {
-      const suite = by("suite").value;
-      by("suite").replaceChildren(new Option("NormieBench", "normiebench"),
-        ...Object.entries(state.coding_suites).map(([key, item]) => new Option(`${item.name} ${item.version}`, key)));
-      by("suite").value = state.coding_suites[suite] ? suite : "normiebench";
+    if (JSON.stringify(state.coding_suite_catalog) !== JSON.stringify(selectedState?.coding_suite_catalog)) {
+      const selector = by("suite");
+      const previous = selector.value;
+      const requirements = [];
+      selector.replaceChildren(new Option("NormieBench", "normiebench"),
+        ...Object.entries(state.coding_suite_catalog).map(([key, suite]) => {
+          const label = `${suite.name} ${suite.version}`;
+          const option = new Option(suite.unavailable ? `${label} · setup required` : label, key);
+          option.disabled = Boolean(suite.unavailable);
+          if (suite.unavailable) {
+            const item = document.createElement("li");
+            item.textContent = `${label} — ${suite.unavailable}`;
+            requirements.push(item);
+          }
+          return option;
+        }));
+      selector.value = state.coding_suites[previous] ? previous : "normiebench";
+      by("suite-setup").hidden = !requirements.length;
+      by("suite-requirements").replaceChildren(...requirements);
+      if (previous !== selector.value) {
+        approvedPlan = null;
+        by("preview").hidden = true;
+      }
     }
     if (JSON.stringify(Object.keys(state.engines)) !== JSON.stringify(Object.keys(selectedState?.engines || {}))) {
       const backend = by("backend").value || state.backend;
@@ -348,7 +367,7 @@ by("benchmark-json").onchange = async () => {
       const previous = field.value;
       const text = typeof value === "object" || value == null ? "" : String(value);
       if (field.tagName === "SELECT") {
-        const options = [...field.options].filter(option => option.value &&
+        const options = [...field.options].filter(option => !option.disabled && option.value &&
           [option.value, option.textContent].some(candidate => candidate.toLowerCase() === text.toLowerCase()));
         field.value = options.length === 1 ? options[0].value : "";
       } else field.value = text;

@@ -45,6 +45,15 @@ class Benchmarks:
             backend = "cuda" if any(name.upper().startswith("CUDA") for name in devices) else "vulkan"
         prefix = {"cuda": "CUDA", "vulkan": "Vulkan"}[backend]
         self.device = f"{prefix}{self.options.gpu}"
+        gpu_name = getattr(self.options, "gpu_name", None)
+        if gpu_name:
+            targets = {device: detail["gpu"] for device, detail in devices.items() if device.startswith(prefix)}
+            matches = [device for device, name in targets.items() if gpu_name.casefold() in name.casefold()]
+            if len(matches) != 1:
+                choices = ", ".join(f"{device}: {name}" for device, name in targets.items())
+                raise ValueError(f"Choose a GPU name matching one {prefix} device. Detected: {choices or 'none'}")
+            self.device = matches[0]
+            self.options.gpu = int(self.device.removeprefix(prefix))
         if self.device not in devices:
             raise ValueError(f"{self.device} is unavailable in the supplied {prefix} engine")
         self.device_details = devices[self.device]
@@ -165,6 +174,7 @@ class Benchmarks:
                                 for name, (_, device, detail) in self.engines.items()},
                     "workloads": cuda_benchmark.PROFILE["diagnostics"] + cuda_benchmark.PROFILE["workloads"],
                     "repetitions": cuda_benchmark.PROFILE["repetitions"],
+                    "coding_suite_catalog": self.evalplus.catalog() if self.evalplus else standardized.suite_catalog(),
                     "coding_suites": self.evalplus.available() if self.evalplus else {}}
 
     def monitor_host(self):
@@ -562,7 +572,9 @@ def main():
     parser.add_argument("--split-models", type=Path, help="Local registry of reviewed split GPU and CPU GGUF placements")
     parser.add_argument("--reports", type=Path, default=Path("benchmark-reports"))
     parser.add_argument("--threads", type=int, required=True)
-    parser.add_argument("--gpu", type=int, default=0)
+    gpu = parser.add_mutually_exclusive_group()
+    gpu.add_argument("--gpu", type=int, default=0)
+    gpu.add_argument("--gpu-name", help="Unique substring of the detected GPU name")
     parser.add_argument("--backend", choices=("auto", "cuda", "vulkan"), default="auto")
     sensors = parser.add_mutually_exclusive_group()
     sensors.add_argument("--temperature-file", type=Path)

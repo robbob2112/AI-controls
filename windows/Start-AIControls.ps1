@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param(
+    [string]$Python,
     [string]$Engine,
     [string]$VulkanEngine,
     [string[]]$AlternateEngine = @(),
@@ -12,6 +13,7 @@ param(
     [switch]$GetEngine,
     [switch]$StartOllama,
     [ValidateSet('auto','cuda','vulkan')][string]$Backend = 'auto',
+    [string]$GpuName,
     [string[]]$ModelsDirectory = @(),
     [string]$SplitModels,
     [string]$Reports = (Join-Path $env:LOCALAPPDATA 'AI Controls/reports'),
@@ -27,7 +29,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (!(Get-Command py -ErrorAction SilentlyContinue)) { throw 'Install Python 3.12 or later with the Windows Python launcher.' }
+$pythonProbe = 'import sys; print(sys.executable) if sys.version_info >= (3, 12) else sys.exit(1)'
+if (!$Python) {
+    if (!(Get-Command py -ErrorAction SilentlyContinue)) { throw 'Install Python 3.12 or later or pass -Python with its executable path.' }
+    $Python = & py -3 -c $pythonProbe
+    if ($LASTEXITCODE -ne 0) { $Python = & py -3.12 -c $pythonProbe }
+}
+if (!$Python) { throw 'AI Controls requires Python 3.12 or later. Install it or pass -Python with its executable path.' }
+$Python = & $Python -c $pythonProbe
+if ($LASTEXITCODE -ne 0 -or !$Python) { throw 'AI Controls requires Python 3.12 or later.' }
 if (!$Threads) { $Threads = [int](Get-CimInstance Win32_Processor | Measure-Object NumberOfCores -Sum).Sum }
 if (!$Engine) { $Engine = $env:AI_CONTROLS_LLAMA_BENCH }
 if (!$Engine -and $GetEngine) {
@@ -74,6 +84,7 @@ if ($StartOllama) {
 }
 $options = @('--engine', $Engine, '--backend', $Backend, '--reports', $Reports,
     '--threads', $Threads, '--port', $Port, '--stop-temp', $StopTemp, '--resume-temp', $ResumeTemp)
+if ($GpuName) { $options += @('--gpu-name', $GpuName) }
 foreach ($folder in $ModelsDirectory) { $options += @('--models-dir', $folder) }
 if ($SplitModels) { $options += @('--split-models', $SplitModels) }
 if ($LhmSensor) { $options += @('--lhm-sensor', $LhmSensor) }
@@ -89,4 +100,4 @@ if ($EvalPlusDistro) { $options += @('--evalplus-distro', $EvalPlusDistro) }
 if ($BigCodeBenchImage) { $options += @('--bigcodebench-image', $BigCodeBenchImage) }
 if ($LiveCodeBenchSource) { $options += @('--livecodebench-source', $LiveCodeBenchSource) }
 if ($FixedFixtures) { $options += @('--fixed-fixtures', $FixedFixtures) }
-& py -3 -B (Join-Path $PSScriptRoot 'benchmark_control.py') @options
+& $Python -B (Join-Path $PSScriptRoot 'benchmark_control.py') @options

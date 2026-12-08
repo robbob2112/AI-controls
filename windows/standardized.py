@@ -46,6 +46,14 @@ OPTIONS = {"context": (512, 65536, 8192), "max_tokens": (1, 8192, 1024),
 HTTP = build_opener(ProxyHandler({}))
 
 
+def suite_catalog(requirements=None):
+    reasons = requirements if requirements is not None else dict.fromkeys(
+        SUITES, "Configure the offline grader and benchmark fixtures in the Windows setup."
+    )
+    return {key: {"name": name, "version": version, "tasks": count, "unavailable": reasons.get(key)}
+            for key, (name, version, _, count, _) in SUITES.items()}
+
+
 def settings(values):
     if not isinstance(values, dict) or values.keys() - (OPTIONS.keys() | {"temperature"}):
         raise ValueError("Choose supported coding suite settings")
@@ -109,20 +117,26 @@ class EvalPlus:
                                capture_output=True, timeout=15, creationflags=NO_WINDOW)
 
     def available(self):
-        suites = {}
-        for key, (name, version, filename, count, _) in SUITES.items():
+        return {key: {name: value for name, value in suite.items() if name != "unavailable"}
+                for key, suite in self.catalog().items() if not suite["unavailable"]}
+
+    def catalog(self):
+        reasons = {}
+        for key, (_, _, filename, _, _) in SUITES.items():
             if key == "livecodebench":
-                ready = self.live_source and all((self.live_data / item).is_file() for item in LIVE_FILES)
+                if not self.live_source:
+                    reasons[key] = "Configure the pinned LiveCodeBench grader checkout."
+                elif not all((self.live_data / item).is_file() for item in LIVE_FILES):
+                    reasons[key] = "Install all six pinned LiveCodeBench dataset files."
             elif key in local_workloads.PROFILES:
-                ready = self.fixed_fixtures and all((self.fixed_fixtures / item).is_file()
-                                                    for item in local_workloads.FILES)
-            else:
-                ready = (self.fixtures / (filename + ".gz")).is_file()
-                if key == "bigcodebench":
-                    ready = ready and self.bigcode_image
-            if ready:
-                suites[key] = {"name": name, "version": version, "tasks": count}
-        return suites
+                if not self.fixed_fixtures or not all((self.fixed_fixtures / item).is_file()
+                                                      for item in local_workloads.FILES):
+                    reasons[key] = "Install and configure the fixed workload fixtures."
+            elif not (self.fixtures / (filename + ".gz")).is_file():
+                reasons[key] = f"Install {filename}.gz in the benchmark fixtures folder."
+            elif key == "bigcodebench" and not self.bigcode_image:
+                reasons[key] = "Configure the pinned BigCodeBench grader image."
+        return suite_catalog(reasons)
 
     def live_tasks(self, limit):
         command = ["git", "-C", str(self.live_source), "--no-optional-locks"]
