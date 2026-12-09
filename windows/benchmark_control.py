@@ -103,6 +103,12 @@ class Benchmarks:
         return self.options.reports / f"windows-{backend or self.backend}-model-defaults.json"
 
     def temperature(self):
+        value = self.read_temperature()
+        if value is None or not 0 < value < 150:
+            raise ValueError("GPU temperature sensor returned an invalid value")
+        return value
+
+    def read_temperature(self):
         if self.options.temperature_file:
             return local_controls.temperature_file(self.options.temperature_file)
         if self.options.lhm_sensor:
@@ -124,7 +130,10 @@ class Benchmarks:
             if backend and backend != self.backend:
                 stats.pop("gpu_memory_bytes")
             measured.update(stats)
-            return measured
+            if not (self.options.temperature_file or self.options.lhm_sensor):
+                value = stats["temperature"]
+                measured["temperature"] = value if value is not None and 0 < value < 150 else None
+                return measured
         try:
             measured["temperature"] = self.temperature()
         except (OSError, ValueError, SubprocessError):

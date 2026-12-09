@@ -5,6 +5,7 @@
 - List all supported coding suites and explain which grader or fixtures need setup. Keep unavailable suites out of imported and queued plans.
 - Resolve a supported Python before downloading an engine. Add explicit Python and GPU name arguments for Windows systems with older interpreters or mixed Vulkan adapters.
 - Document startup with a pinned engine and selection of a Radeon temperature sensor from either WMI or the Libre Hardware Monitor CSV.
+- Keep benchmark plan previews available when temperature monitoring is unavailable. Explain how to configure the sensor and reject queue submission until the selected GPU reports a valid temperature.
 
 ## 2026-12-07 — Alien benchmark results
 

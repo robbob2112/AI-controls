@@ -26,7 +26,16 @@ function controls() {
   by("run").textContent = coding ? "Run selected suite" : "Run NormieBench";
   by("coding-settings").hidden = !coding;
   by("coding-duration-field").hidden = by("suite").value !== "timed";
-  by("confirm").disabled = !approvedPlan;
+  const reading = selectedState?.gpu.temperature;
+  const temperatureReady = Number.isFinite(reading) && reading > 0 && reading < 150;
+  by("confirm").disabled = !approvedPlan || !temperatureReady;
+  const temperatureNotice = by("temperature-required");
+  temperatureNotice.hidden = !selectedState || temperatureReady;
+  if (!temperatureNotice.hidden) {
+    temperatureNotice.textContent = selectedState.backend === "vulkan"
+      ? "A live GPU temperature is required to queue a benchmark. In the launcher, configure the selected GPU's sensor with -LhmSensor on Windows or --temperature-file on Linux."
+      : "A live GPU temperature is required to queue a benchmark. Check the selected GPU's driver or configured temperature source.";
+  }
   by("save").disabled = selectedState?.current.model !== model.value;
 }
 
