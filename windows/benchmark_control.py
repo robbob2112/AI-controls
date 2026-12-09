@@ -381,6 +381,9 @@ class Benchmarks:
         job = report.get("local_job", {})
         if backend not in self.engines or not job.get("optimize") or report["scores"].get("stable") is not True:
             raise ValueError("Choose a stable local optimization report for an installed backend")
+        gpu_name = job.get("gpu_name")
+        if gpu_name and gpu_name != self.engines[backend][2]["gpu"]:
+            raise ValueError("This optimization report belongs to a different GPU. Run a sweep for the configured adapter.")
         choices = [model for model, weight in self.inventory().items() if weight.name == job.get("label")]
         if len(choices) != 1:
             raise ValueError("The report model is missing or its name is ambiguous")
