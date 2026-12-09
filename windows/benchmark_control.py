@@ -229,6 +229,7 @@ class Benchmarks:
                 raise ValueError("The benchmark queue already has 50 tests")
             jobs = [{"id": uuid4().hex, "model": model, "label": path.name, "backend": target, "optimize": optimize,
                      "engine_build": engine_build, "engine_label": self.builds[target][engine_build][3],
+                     "gpu_name": self.builds[target][engine_build][2]["gpu"],
                      "flags": self.defaults(target).get(model, []) if settings is None else local_controls.benchmark_flags(settings),
                      "earliest": scheduled, "cooldown": cooldown, "suite": suite,
                      "coding_settings": coding_settings} for target in targets]
@@ -295,7 +296,10 @@ class Benchmarks:
             build_id = job.get("engine_build", "default")
             if build_id not in self.builds[backend]:
                 raise ValueError("The queued llama.cpp build is no longer installed")
-            engine, device, _, label = self.builds[backend][build_id]
+            engine, device, gpu_details, label = self.builds[backend][build_id]
+            gpu_name = gpu_details["gpu"]
+            if job.get("gpu_name", gpu_name) != gpu_name:
+                raise ValueError("The queued GPU differs from the configured GPU. Queue the test again for the intended adapter.")
             initial = self.temperature()
             monitor = cuda_benchmark.ThermalMonitor(options.gpu, options.stop_temp, options.resume_temp,
                                                     self.stopping, self.temperature)
@@ -312,7 +316,7 @@ class Benchmarks:
             if job["model"].startswith("ollama:"):
                 report["local_job"]["model_name"] = job["model"].removeprefix("ollama:")
             report["local_job"]["suite"] = suite
-            report["local_job"].update(engine_build=build_id, engine_label=label)
+            report["local_job"].update(engine_build=build_id, engine_label=label, gpu_name=gpu_name, device=device)
             if suite != "normiebench":
                 report["thermal"] = monitor.summary()
             saved = cuda_benchmark.save(options.reports, report)
@@ -336,7 +340,7 @@ class Benchmarks:
                        "created_at_unix": time.time(), "engine": job.get("engine_label"),
                        "suite": standardized.SUITES[suite][0] if suite in standardized.SUITES else "NormieBench",
                        "local_error": str(error), "publication": "local-only",
-                       "local_job": {"label": model, "flags": job.get("flags", [])}}
+                       "local_job": {"label": model, "flags": job.get("flags", []), "gpu_name": job.get("gpu_name")}}
             if monitor is not None:
                 details["thermal"] = monitor.summary()
             try:

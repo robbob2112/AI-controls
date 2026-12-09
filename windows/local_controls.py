@@ -258,7 +258,7 @@ def results(folder):
                             "status": report.get("status", "complete"),
                             "model": job.get("model_name") or report.get("model") or job.get("label") or (
                                 model_files[0].get("filename") if model_files else None),
-                            "device": report.get("requested_device") or hardware.get("gpu_name"),
+                            "device": job.get("gpu_name") or report.get("requested_device") or hardware.get("gpu_name"),
                             "error": report.get("local_error"),
                             "score": score.get("score"), "seconds": score.get("basket_seconds"),
                             "generation_rate": score.get("generation_tokens_per_second") or report.get("speed", {}).get(

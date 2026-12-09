@@ -130,7 +130,7 @@ function testDescription(job, state) {
     : job.suite === "normiebench" ? "NormieBench" : job.suite;
   const engine = state.engines[job.backend];
   return [job.label || state.models.find(item => item.id === job.model)?.label, suiteName,
-    job.optimize ? "Optimization sweep" : "", engine?.gpu, job.backend?.toUpperCase(), job.engine_label]
+    job.optimize ? "Optimization sweep" : "", job.gpu_name || engine?.gpu, job.backend?.toUpperCase(), job.engine_label]
     .filter(Boolean).join(" · ");
 }
 
