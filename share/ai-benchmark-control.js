@@ -610,8 +610,8 @@ function sharedChoices() {
   }
   const advanced=by("advanced").closest("details");
   if (advanced) advanced.hidden=special;
-  gpu.closest("label").hidden = aiperf;
-  backend.closest("label").hidden = aiperf;
+  gpu.closest(".settingField, label").hidden = aiperf;
+  backend.closest(".settingField, label").hidden = aiperf;
   if (aiperf) {
     for (const option of model.options) {
       option.disabled = !["qwen4:35b-a3b","qwen2.5:7b-instruct-q4_K_M"].includes(option.value);
@@ -620,14 +620,14 @@ function sharedChoices() {
     if (!model.value || model.selectedOptions[0]?.disabled)
       model.value = Array.from(model.options).find(option=>!option.disabled)?.value || "";
     extra.hidden = true;
-    by("placement").closest("label").hidden = true;
-    by("schedule").closest("label").hidden = true;
-    by("cooldown").closest("label").hidden = true;
+    by("placement").closest(".settingField, label").hidden = true;
+    by("schedule").closest(".settingField, label").hidden = true;
+    by("cooldown").closest(".settingField, label").hidden = true;
     by("createButton").disabled = !state?.editable || !model.value;
     by("createButton").textContent = "Queue AIPerf test";
     return;
   }
-  for (const id of ["placement","schedule","cooldown"]) by(id).closest("label").hidden = false;
+  for (const id of ["placement","schedule","cooldown"]) by(id).closest(".settingField, label").hidden = false;
   if (!special) {
     for (const option of Array.from(model.options)) if (option.dataset.normieOnly) option.remove();
     for (const option of Array.from(gpu.options)) if (option.dataset.normieOnly) option.remove();
