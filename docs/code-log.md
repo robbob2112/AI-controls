@@ -121,3 +121,4 @@ Connected the shared benchmark form to per-card Vulkan and SYCL runners, includi
 ## 2026-12-10 — Separate request and time limits
 
 Added independent limits to HAL AIPerf and Windows Timed workload, defaulting to one measured request and ten seconds. Preserved historical time-only and count-only AIPerf jobs and corrected saved-test replay scope. Verified a measured HAL run, browser replay, and one- and two-request CUDA runs on Windows.
+New HAL benchmark forms default to no queue cooldown, matching Windows. Operators can still select a cooldown explicitly.
