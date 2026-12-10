@@ -78,6 +78,26 @@ function message(value,error=false){
  el('announcement').textContent=value;
 }
 function when(seconds){return Number.isFinite(seconds)?display.format(new Date(seconds*1000)):'—'}
+function durationClock(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  return [Math.floor(total/3600), Math.floor(total/60)%60, total%60]
+    .map(value => String(value).padStart(2,"0")).join(":");
+}
+function tickRunClocks() {
+  const now = Date.now()/1000;
+  for (const field of document.querySelectorAll("[data-run-clock]")) {
+    const stamp = Number(field.dataset.stamp);
+    field.textContent = field.dataset.runClock === "elapsed" ? durationClock(now-stamp)
+      : stamp > now ? durationClock(Math.ceil(stamp-now)) : "Estimating…";
+  }
+}
+function runClock(mode, stamp) {
+  const field = document.createElement("span");
+  field.dataset.runClock = mode;
+  field.dataset.stamp = stamp || 0;
+  return field;
+}
+setInterval(tickRunClocks,1000);
 function elapsed(start){
  const seconds=Math.max(0,Math.floor(Date.now()/1000-start));
  return Math.floor(seconds/60)+'m '+seconds%60+'s';
@@ -230,8 +250,9 @@ function render(data){
  for(const item of data.running){
   const row=running.insertRow();
   cell(row,'').append(parameterButton([item.job.model||item.job.kind,item.job.gpu,item.job.parallel?'Overlap enabled':''].filter(Boolean).join(' · '),item.job));
-  cell(row,item.status);cell(row,elapsed(item.started));
-  cell(row,item.eta?when(item.eta)+' · '+item.eta_mode:'Waiting for enough data');
+  cell(row,item.status);cell(row,'').append(runClock('elapsed',item.started));
+  const remaining=cell(row,''); remaining.append(runClock('remaining', item.eta));
+  remaining.title=item.eta_mode || 'Waiting for measurable progress'; tickRunClocks();
   const stop=action(item.terminating?'Stopping…':'Terminate',()=>{
    if(window.confirm('Terminate '+(item.job.model||item.job.kind)+' and archive partial results?')){
     mutate({op:'terminate',id:item.id,confirmed:true});

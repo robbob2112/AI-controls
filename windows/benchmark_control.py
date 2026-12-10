@@ -373,6 +373,7 @@ class Benchmarks:
         def progress(message):
             with self.lock:
                 self.current["message"] = message
+                self.current["progress_at"] = time.time()
                 if monitor is not None:
                     self.current["thermal"] = monitor.summary()
 

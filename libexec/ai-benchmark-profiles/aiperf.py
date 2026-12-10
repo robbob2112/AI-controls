@@ -53,9 +53,37 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
         if count is not None:
             args.extend(["--request-count", str(count)])
         (evidence / "aiperf-command.json").write_text(json.dumps(args, indent=2))
-        subprocess.run(args, cwd=folder, user=user.pw_uid, group=user.pw_gid,
-                       extra_groups=[], env={"HOME": scratch, "PATH": "/usr/bin:/bin",
-                                             "HF_HUB_OFFLINE": "1"}, check=True)
+        with subprocess.Popen(args, cwd=folder, user=user.pw_uid, group=user.pw_gid,
+                              extra_groups=[], env={"HOME": scratch, "PATH": "/usr/bin:/bin",
+                                                    "HF_HUB_OFFLINE": "1"}) as process:
+            offset = completed = 0
+            first_start = last_end = None
+            while process.poll() is None:
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+                records = folder / "profile/profile_export.jsonl"
+                if records.is_file():
+                    with records.open("rb") as source:
+                        source.seek(offset)
+                        for line in source:
+                            if not line.endswith(b"\n"): break
+                            offset = source.tell()
+                            meta = json.loads(line).get("metadata", {})
+                            if meta.get("benchmark_phase") != "profiling": continue
+                            start, end = meta.get("request_start_ns"), meta.get("request_end_ns")
+                            if not start or not end: continue
+                            first_start = min(first_start or start, start)
+                            last_end = max(last_end or end, end)
+                            completed += 1
+                    if completed:
+                        temp = evidence / "aiperf-progress.tmp"
+                        temp.write_text(json.dumps({"completed":completed, "start":first_start/1e9,
+                                                    "last":last_end/1e9, "target":count}))
+                        temp.replace(evidence / "aiperf-progress.json")
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode,args)
         artifact = folder / "profile/profile_export_aiperf.csv"
         with artifact.open() as source:
             metrics = {row["Metric"]: row["p50"] for row in csv.DictReader(source)}

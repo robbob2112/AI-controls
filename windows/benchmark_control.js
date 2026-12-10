@@ -179,6 +179,27 @@ function parameterButton(name, parameters) {
   return button;
 }
 
+function durationClock(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  return [Math.floor(total/3600), Math.floor(total/60)%60, total%60]
+    .map(value => String(value).padStart(2,"0")).join(":");
+}
+function tickRunClocks() {
+  const now = Date.now()/1000;
+  for (const field of document.querySelectorAll("[data-run-clock]")) {
+    const stamp = Number(field.dataset.stamp);
+    field.textContent = field.dataset.runClock === "elapsed" ? durationClock(now-stamp)
+      : stamp > now ? durationClock(Math.ceil(stamp-now)) : "Estimating…";
+  }
+}
+function runClock(mode, stamp) {
+  const field = document.createElement("span");
+  field.dataset.runClock = mode;
+  field.dataset.stamp = stamp || 0;
+  return field;
+}
+setInterval(tickRunClocks,1000);
+let observedProgress;
 function renderQueue(state) {
   const {current, pending} = state;
   const running = current.status === "running";
@@ -189,9 +210,27 @@ function renderQueue(state) {
   by("run-test").hidden = !activeDescription;
   by("run-settings").textContent = activeSettings;
   by("run-settings").hidden = !activeSettings;
-  const timing = running ? [`Started ${new Date(current.started * 1000).toLocaleTimeString()}`,
-    `${Math.max(0, Math.floor(Date.now() / 1000 - current.started))} s elapsed`] : [];
-  by("run-state").textContent = [current.message || "No tests running.", ...timing].join(" · ");
+  const runState=by("run-state");
+  runState.textContent=current.message || "No tests running.";
+  if (running) {
+    const timed=/Timed workload · (\d+) of (\d+)s · request (\d+)/.exec(current.message || "");
+    const cases=/Generating answer (\d+) of (\d+)/.exec(current.message || "");
+    if (observedProgress?.id!==current.id || observedProgress?.started!==current.started || observedProgress?.message!==current.message)
+      observedProgress={id:current.id, started:current.started, message:current.message, at:Date.now()/1000};
+    const progressAt=current.progress_at || observedProgress.at;
+    let eta=null;
+    if (timed && progressAt) {
+      const used=Number(timed[1]), limit=Number(timed[2]), done=Number(timed[3])-1;
+      let remaining=limit-used;
+      const count=current.coding_settings?.request_count;
+      if (count && done && used) remaining=Math.min(remaining,used/done*(count-done));
+      eta=progressAt+remaining;
+    } else if (cases && Number(cases[1])>1 && progressAt) {
+      eta=current.started+(progressAt-current.started)*Number(cases[2])/(Number(cases[1])-1);
+    }
+    runState.append(" · Elapsed ",runClock("elapsed",current.started)," · Estimated remaining ",runClock("remaining",eta));
+    tickRunClocks();
+  }
   by("stop-test").hidden = current.status !== "running";
   by("queue-empty").hidden = !!pending.length;
   by("queue-table").hidden = !pending.length;

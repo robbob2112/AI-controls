@@ -286,7 +286,17 @@ def running():
         begun=worker.scheduled_time(stamp);duration=job.get('duration_seconds',3600)
         measurement=(progress.get('rows') or [{}])[0].get('measurement_started_at')
         eta=None;mode=''
-        if job.get('kind')=='cooldown':eta=begun+job.get('timeout_seconds',1800);mode='timeout limit'
+        if job.get('profile')=='aiperf':
+            sample=read(folder/'aiperf-progress.json')
+            start,done,target=sample.get('start'),sample.get('completed'),sample.get('target')
+            if start and done:
+                estimates=[]
+                if job.get('measurement_seconds'): estimates.append(start+job['measurement_seconds'])
+                if target and target>done:
+                    estimates.append(start+(sample['last']-start)*target/done)
+                if estimates and (not target or done<target): eta=min(estimates)
+                mode=f"{done}/{target} requests" if target else f"{done} requests"
+        elif job.get('kind')=='cooldown':mode='temperature-dependent'
         elif job.get('profile') in ('fixed-work-v1','littlebit-cpu'):
             cases=folder/'cases.jsonl'
             try:
@@ -295,7 +305,7 @@ def running():
                     eta=begun+(time.time()-begun)*99/done;mode=f'rough estimate · {done}/99 cases'
             except OSError:pass
         elif measurement:eta=worker.scheduled_time(measurement)+duration;mode='hourly measurement'
-        elif progress.get('status','').lower().startswith('running'):eta=begun+duration;mode='estimate including startup'
+        elif job.get('duration_seconds') and progress.get('status','').lower().startswith('running'):eta=begun+duration;mode='estimate including startup'
         seen.append({'id':folder.name,'name':file.name,'job':job,'status':progress.get('status',job.get('kind')),
                      'started':begun,'eta':eta,'eta_mode':mode,'terminating':(folder/'terminate').exists()})
     for key,(unit,directory) in LEGACY.items():
