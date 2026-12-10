@@ -116,6 +116,9 @@ def validate(spec):
                     "streaming" in settings and type(settings["streaming"]) is not bool):
                 raise ValueError('Invalid AIPerf request settings')
             seconds = spec.get('measurement_seconds', 0)
+            limit = spec.get('queue_runtime_seconds', 0)
+            if type(limit) is not int or not 0 <= limit <= 9007199254740991:
+                raise ValueError('Queue runtime must be a nonnegative whole number of seconds')
             pinned = spec.get('gpu') in ('b65','b65-1')
             runner_keys = {'backend','weight_digest','tuning','parallel','fan_percent'} if pinned else set()
             if pinned:
@@ -124,7 +127,7 @@ def validate(spec):
                 if type(spec.get('parallel',False)) is not bool:
                     raise ValueError('Invalid overlap setting')
                 ai_bench_tuning.validate(spec.get('tuning',{}),'b65-sycl-hours' if spec['backend']=='sycl' else 'b65-vulkan-hours',spec['gpu'])
-            if (set(spec) - runner_keys - {'version','kind','profile','label','model','gpu','timeout_seconds','pair_id','not_before','measurement_seconds','settings'}
+            if (set(spec) - runner_keys - {'queue_runtime_seconds','version','kind','profile','label','model','gpu','timeout_seconds','pair_id','not_before','measurement_seconds','settings'}
                     or type(seconds) is not int or seconds < 0
                     or spec.get('timeout_seconds') != seconds + 600 or (not pinned and spec.get('gpu') != 'server')
                     or not isinstance(spec.get('model'), str) or not spec['model'] or spec['model'].startswith('-')):
@@ -326,9 +329,10 @@ class Queue:
         with (folder/'runner.log').open('w') as log:
             process = subprocess.Popen(['/usr/bin/python3',str(PROFILES/(spec['profile']+'.py')),str(clean)],
                                        stdout=log,stderr=subprocess.STDOUT,env=env,start_new_session=True)
-            deadline=time.monotonic()+spec.get('duration_seconds',spec.get('timeout_seconds',0))+440
+            limit=spec.get('queue_runtime_seconds',spec.get('duration_seconds',spec.get('timeout_seconds',0))+440)
+            deadline=time.monotonic()+limit if limit else None
             try:
-                while process.poll() is None and time.monotonic()<deadline and not STOP and not (folder/'terminate').exists():
+                while process.poll() is None and (deadline is None or time.monotonic()<deadline) and not STOP and not (folder/'terminate').exists():
                     benchmark_fans.renew(spec,folder.name,write_json)
                     try:
                         progress = read_json(folder/'public-progress.json').get('status')
@@ -350,6 +354,8 @@ class Queue:
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid,signal.SIGKILL)
                         process.wait()
+                if spec['profile']=='aiperf' and gpu in ('b65','b65-1'):
+                    self.stop_inference('hal-aiperf-'+gpu+'.service')
                 if spec['profile'] not in ('local-suite','aiperf'):
                     self.stop_inference(unit)
 

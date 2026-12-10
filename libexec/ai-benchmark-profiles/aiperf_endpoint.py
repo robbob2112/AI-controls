@@ -46,8 +46,10 @@ def endpoint(job):
     else:
         env["VK_DRIVER_FILES"]="/usr/share/vulkan/icd.d/intel_icd.x86_64.json"
     props=["User=ollama","DevicePolicy=closed",f"DeviceAllow={render} rw","NoNewPrivileges=yes",
-           "CapabilityBoundingSet=","IPAddressDeny=any","IPAddressAllow=127.0.0.1/32","TimeoutStopSec=10",
-           f"RuntimeMaxSec={job['timeout_seconds']+300}"]
+           "CapabilityBoundingSet=","IPAddressDeny=any","IPAddressAllow=127.0.0.1/32","TimeoutStopSec=10"]
+    runtime = job.get("queue_runtime_seconds", job["timeout_seconds"]+440)
+    if runtime:
+        props.append(f"RuntimeMaxSec={runtime+30}")
     url=f"http://127.0.0.1:{port}"
     subprocess.run(["systemd-run","--collect","--unit",unit,*["--property="+p for p in props],
                     *["--setenv="+k+"="+v for k,v in env.items()],*args],check=True)

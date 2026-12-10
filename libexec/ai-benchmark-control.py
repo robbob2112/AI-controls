@@ -148,6 +148,8 @@ def build_entries(data,gpu,placement):
         job = {'version': 1, 'kind': 'benchmark', 'profile': 'aiperf',
                'model': model, 'gpu': 'server', 'timeout_seconds': seconds + 600,
                'label': 'AIPerf chat'}
+        if 'queue_runtime_seconds' in data:
+            job['queue_runtime_seconds'] = data['queue_runtime_seconds']
         if 'settings' in data:
             job['settings'] = data['settings']
         if seconds:

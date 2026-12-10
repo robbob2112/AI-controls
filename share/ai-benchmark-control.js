@@ -693,7 +693,7 @@ function requestControls(active) {
     input.type="checkbox"; input.id="aiperf-streaming"; label.append(input," Stream responses");
     const quick=document.createElement("button"); quick.type="button"; quick.id="aiperf-short";
     quick.textContent="Use 1 request and 10 seconds";
-    quick.onclick=()=>{by("measurementRequests").value="1"; by("duration").value="10"; configureDuration("aiperf");};
+    quick.onclick=()=>{by("measurementRequests").value="1"; by("duration").value="10"; configureDuration("aiperf");updateRuntime();};
     for (const [key,title,options,help] of [
       ["workload","Input workload",[["synthetic","AIPerf generated inputs"],["fixed","HAL fixed prompt"]],"Generated inputs reproduce the upstream workload. The fixed prompt reuses HAL’s short question and server token counts."],
       ["tokenizer","Tokenizer",[["granite4","ibm-granite/granite-4.0-micro"],["auto","HAL model mapping"]],"The upstream example specifies IBM’s Granite tokenizer. HAL model mapping selects the locally configured tokenizer for the chosen model."]]) {
@@ -744,6 +744,16 @@ function showAiSettings() {
     (gpu.value==="server" ? "Ollama selects the GPU and engine settings." : "AIPerf measures the dedicated runner on the selected GPU.");
   by("createButton").disabled = !state?.editable || !name || !supported || !aiInfo;
 }
+function updateRuntime() {
+  const field=by("queue-runtime"), custom=by("queue-runtime-seconds");
+  if (!field) return;
+  const selected=by("duration").value;
+  const seconds=selected==="custom" ? Number(by("minutes").value)*Number(by("aiperf-units")?.value || 1) : Number(selected);
+  field.options[0].text="Automatic · "+durationClock(1040+(Number.isFinite(seconds)?seconds:0));
+  custom.hidden=field.value!=="custom" || field.disabled;
+  custom.disabled=custom.hidden;
+  custom.required=!custom.hidden;
+}
 function sharedChoices() {
   const normie = suite.value==="normiebench";
   const evalRun=isEval();
@@ -758,6 +768,22 @@ function sharedChoices() {
     count.min="1"; count.step="1"; count.placeholder="Automatic"; field.append(count);
     by("duration").closest(".settingField, label").before(field);
   }
+  let runtime=by("queue-runtime");
+  if (!runtime) {
+    const field=document.createElement("label");
+    const hint=document.createElement("span"); hint.textContent=" ⓘ"; hint.tabIndex=0;
+    hint.title="Limits total runtime after the queue starts this AIPerf job. Disable it to let the benchmark finish or use Terminate to stop it yourself.";
+    runtime=document.createElement("select"); runtime.id="queue-runtime";
+    for (const [name,value] of [["Automatic","auto"],["Custom · seconds","custom"],["Disabled","off"]]) runtime.add(new Option(name,value));
+    const custom=document.createElement("input"); custom.id="queue-runtime-seconds"; custom.type="number";
+    custom.setAttribute("aria-label","Custom queue runtime in seconds"); custom.min="1"; custom.step="1"; custom.value="1040";
+    const title=document.createElement("span"); title.append("Queue runtime limit",hint);
+    field.append(title,runtime,custom); count.closest("label").after(field);
+    runtime.onchange=updateRuntime;
+    for (const id of ["duration","minutes"]) by(id).addEventListener("input",updateRuntime);
+    form.addEventListener("change",updateRuntime);
+  }
+  runtime.disabled=!aiperf; updateRuntime();
   count.disabled=!aiperf;
   const special = normie || !!standardSuite || aiperf;
   by("normie-status").hidden = !special;
@@ -781,6 +807,7 @@ function sharedChoices() {
   if (aiperf) {
     if (!aiActive && !aiReplay) {
       for (const [key,[,value]] of Object.entries(aiFields)) by("aiperf-"+key).value=value;
+      runtime.value="auto";
       by("aiperf-streaming").checked=true; count.value="10";
       by("aiperf-workload").value="synthetic"; by("aiperf-tokenizer").value="granite4";
       by("cooldown").value="0";
@@ -853,6 +880,8 @@ function sharedChoices() {
     if (aiReplay && aiModels) {
       if (aiModels.includes(aiReplay.model)) model.value=aiReplay.model;
       const seconds=aiReplay.measurement_seconds || 0;
+      runtime.value=aiReplay.queue_runtime_seconds===undefined ? "auto" : aiReplay.queue_runtime_seconds===0 ? "off" : "custom";
+      if (runtime.value==="custom") by("queue-runtime-seconds").value=aiReplay.queue_runtime_seconds;
       by("aiperf-workload").value=aiReplay.settings?.workload ?? "fixed";
       by("aiperf-tokenizer").value=aiReplay.settings?.tokenizer ?? "auto";
       const legacy=aiReplay.settings?.streaming===undefined;
@@ -869,6 +898,7 @@ function sharedChoices() {
       if (fanOverride.checked) fanPercent.value=String(aiReplay.fan_percent);
       aiReplay=null;
     }
+    updateRuntime();
     showAiSettings();
     by("createButton").textContent = "Queue AIPerf test";
     return;
@@ -1119,7 +1149,10 @@ form.onsubmit = async event => {
       if (!Number.isSafeInteger(count.valueAsNumber) || count.valueAsNumber<1) return message("Enter a positive whole number of requests.",true);
       settings.request_count=count.valueAsNumber;
     }
-    return mutate({op:"create",suite:"aiperf",model:model.value,placement,seconds,settings,gpu:gpu.value,backend:backend.value,tuning:readTuning(),
+    const runtime=by("queue-runtime").value;
+    const limit=runtime==="off"?0:runtime==="custom"?by("queue-runtime-seconds").valueAsNumber:seconds+1040;
+    if (!Number.isSafeInteger(limit) || limit<0 || (runtime==="custom" && limit<1)) return message("Enter a positive queue runtime in seconds.",true);
+    return mutate({op:"create",suite:"aiperf",queue_runtime_seconds:limit,model:model.value,placement,seconds,settings,gpu:gpu.value,backend:backend.value,tuning:readTuning(),
       parallel:!by("parallel").disabled && by("parallel").checked,cooldown:Number(by("cooldown").value)>0,
       cooldown_seconds:60*Number(by("cooldown").value),
       not_before:placement==="now"?null:scheduled(by("schedule").value)});
