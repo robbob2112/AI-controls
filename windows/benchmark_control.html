@@ -6,7 +6,9 @@
   <title>Benchmark Control</title>
   <link rel="stylesheet" href="/controls.css">
   <script src="/benchmark-control.js" defer></script>
-</head>
+<style>.opt-help{display:inline-block;position:relative;cursor:help}
+.opt-help [role=tooltip]{display:none;position:absolute;left:0;bottom:100%;width:min(24rem,60vw);padding:.65rem;background:#111c27;color:#edf4fa;border:1px solid #698494;border-radius:.4rem;z-index:8;line-height:1.45;font-weight:normal}
+.opt-help:hover [role=tooltip],.opt-help:focus [role=tooltip]{display:block}</style></head>
 <body data-page="benchmark">
 <main class="local-view">
   <nav class="control-nav" aria-label="AI Controls">
@@ -67,7 +69,7 @@
     <label for="benchmark-json">Load benchmark JSON</label>
     <input id="benchmark-json" type="file" accept=".json,application/json">
     <p id="benchmark-import" role="status"></p>
-    <p><button id="optimize" type="button" disabled>Optimize settings</button>
+    <p><button id="optimize" type="button" disabled>Optimize settings</button> <span class="opt-help" tabindex="0" role="img" aria-label="How Optimize settings works" aria-describedby="opt-help-text">ⓘ<span role="tooltip" id="opt-help-text">Review and approve the plan to queue a NormieBench sweep for the selected model and backend. After warmup, it screens 20 combinations of batch size, KV cache type, and flash attention. It repeats the three fastest candidates three times and reports the highest-scoring stable configuration. You can review its flags before saving them.</span></span>
       <button id="optimize-all" type="button" hidden>Optimize all installed backends</button></p>
     <details id="preview" hidden>
       <summary>Review benchmark plan</summary>

@@ -16,6 +16,9 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
  .fan-setting,.fan-picker{display:flex;align-items:center;gap:.45rem}
  .fan-setting{flex-wrap:wrap;margin:.6rem 0}
  .fan-picker input,.fan-picker select{width:auto;flex:none;margin:0}
+.opt-help{display:inline-block;position:relative;cursor:help}
+.opt-help [role=tooltip]{display:none;position:absolute;left:0;bottom:100%;width:min(24rem,60vw);padding:.65rem;background:#111c27;color:#edf4fa;border:1px solid #698494;border-radius:.4rem;z-index:8;line-height:1.45;font-weight:normal}
+.opt-help:hover [role=tooltip],.opt-help:focus [role=tooltip]{display:block}
 </style><script src="/llama/benchmark-control.js?v=engine-build-20261206" defer></script></head><body><main>
 <nav><a href="/llama/model-control">Model Control</a><a href="/llama/">HAL chat</a><a href="http://192.0.2.10/benchmarks">Benchmark results</a></nav>
 <h1>Benchmark Control</h1>
@@ -34,7 +37,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
 <label id="rearSetting" hidden>Rear fan duty (%)<input id="rearPercent" type="number" min="1" max="100" placeholder="Automatic"></label><label>Cooldown<select id="cooldown"><option value="0" selected>None</option><option value="30">To starting temperature · up to 30 min</option><option value="20">To starting temperature · up to 20 min</option><option value="10">To starting temperature · up to 10 min</option></select></label>
 </div><details open><summary>Advanced backend settings</summary><div id="advanced" class="grid"></div></details>
 <p><button type="button" id="optimize-model">Optimize settings</button>
-  <span title="Uses the selected model and detected GPUs to compare Vulkan and SYCL. You can review the combinations before they enter the local queue.">ⓘ</span></p>
+  <span class="opt-help" tabindex="0" role="img" aria-label="How Optimize settings works" aria-describedby="opt-help-text">ⓘ<span role="tooltip" id="opt-help-text">Review the plan, then queue one NormieBench job for the selected model. Its Vulkan and SYCL trials run inside that job, so individual configurations do not appear in Pending. It compares batch and microbatch sizes, KV cache types, and flash attention, then tests variations around the highest-scoring stable result for each backend. You can review and save the winners after the sweep. To measure the effect on AIPerf, run the same AIPerf workload with the baseline and winning settings.</span></span></p>
 <div id="optimization-panel" hidden>
   <p id="optimization-status" role="status"></p>
   <pre id="optimization-detail"></pre>
