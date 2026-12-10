@@ -111,3 +111,5 @@ Published the dashboard page and read-only route for standardized coding benchma
 Added the Windows bootstrap for shared Chat and Model Control, selectable Vulkan adapters and a fixed 32-token adapter test. Added a queued AIPerf streaming preset for the two Qwen models, with server token accounting and saved response latency and throughput.
 
 AIPerf now reuses the standard model, duration and queue-placement controls. The queue validates installed models against Ollama capabilities, supports timed runs and records effective settings. The form identifies saved benchmark settings by source.
+
+AIPerf now preserves the standard benchmark fields. Request concurrency, warmups and output length appear in the shared advanced settings for every suite. Controls without runner support remain visible and disabled. Browser checks cover timed, fixed, NormieBench, HumanEval+ and AIPerf selections.

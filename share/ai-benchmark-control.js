@@ -422,7 +422,7 @@ function fanTuning() {
 }
 
 const originalMutate = mutate;
-mutate = details => originalMutate(details.op === "create" && fanOverride.checked ?
+mutate = details => originalMutate(details.op === "create" && suite.value !== "aiperf" && fanOverride.checked ?
   {...details,...fanTuning(),parallel:false} : details);
 const knobs = ["threads","batch","microbatch","flash","kv","gpu_layers","load_mode","sycl_graph","sycl_xmx"];
 const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed","max_tokens"];
@@ -617,18 +617,32 @@ const aiFields = {
   warmup:["Warmup requests",1,0],
   max_tokens:["Maximum output tokens",64,1]
 };
-function aiControls() {
+function requestControls(active) {
   const advanced=by("advanced");
-  advanced.closest("details").hidden=false;
-  if (!by("aiperf-concurrency")) {
-    advanced.replaceChildren();
+  let group=by("request-controls");
+  if (!group) {
+    group=document.createElement("div"); group.id="request-controls"; group.className="grid";
+    advanced.after(group);
     for (const [key,[name,defaultValue,min]] of Object.entries(aiFields)) {
+      const field=document.createElement("div"), header=document.createElement("div");
+      field.className="settingField"; header.className="settingLabel";
       const label=document.createElement("label"), input=document.createElement("input");
       input.type="number"; input.step="1"; input.min=min; input.value=defaultValue;
-      input.id="aiperf-"+key;
-      label.append(name+" (default "+defaultValue+")",input); advanced.append(label);
+      input.id="aiperf-"+key; label.htmlFor=input.id; label.textContent=name;
+      const choices=document.createElement("datalist"); choices.id=input.id+"-choices";
+      const presets={concurrency:[1,2,4,8,16],warmup:[0,1,2,3,5],max_tokens:[32,64,128,256,512]};
+      for (const value of presets[key]) choices.append(new Option(String(value),String(value)));
+      input.setAttribute("list",choices.id);
+      const help=document.createElement("span"); help.textContent="ⓘ"; help.tabIndex=0;
+      help.title="AIPerf uses this setting for streaming requests. Its default is "+defaultValue+". Other test suites use their own workload settings.";
+      header.append(label,help); field.append(header,input,choices); group.append(field);
     }
   }
+  for (const key of Object.keys(aiFields)) {
+    by("aiperf-"+key).disabled=!active;
+    if (!active) by("aiperf-"+key).parentElement.querySelector("button")?.remove();
+  }
+  if (!active) return;
   const saved=catalog?.model_defaults?.[JSON.stringify(["aiperf",model.value,"ollama"])];
   for (const [key,[,defaultValue,min]] of Object.entries(aiFields)) {
     const input=by("aiperf-"+key), label=input.parentElement;
@@ -683,10 +697,38 @@ function sharedChoices() {
     else if (id !== "minutes") control.disabled = false;
   }
   const advanced=by("advanced").closest("details");
-  if (advanced) advanced.hidden=special;
-  gpu.closest(".settingField, label").hidden = aiperf;
-  backend.closest(".settingField, label").hidden = aiperf;
+  if (advanced) advanced.hidden=false;
+  by("advanced").hidden=special && !aiperf;
+  requestControls(aiperf);
   if (aiperf) {
+    // Keep the standard form intact while the benchmark runs against Ollama.
+    if (!aiActive) {
+      for (const [field,label] of [[gpu,"Ollama auto"],[backend,"Ollama endpoint"],[by("cooldown"),"None"]]) {
+        field.dataset.beforeAiperf=field.value;
+        field.add(new Option(label,"aiperf-auto"));
+        field.value="aiperf-auto"; field.disabled=true;
+      }
+      if (!by("advanced").children.length) {
+        const options=state?.options || {};
+        for (const key of ["context","threads","batch","flash","kv","temperature","seed"]) {
+          if (!(key in options)) continue;
+          const label=document.createElement("label"); label.textContent=labels[key]||key;
+          const select=document.createElement("select"); select.name=key;
+          select.add(new Option("Backend default","")); label.append(select); by("advanced").append(label);
+        }
+      }
+    }
+    by("advanced").querySelectorAll("select").forEach(field=>{
+      field.disabled=true; field.title="Ollama manages this engine setting for the streaming endpoint.";
+    });
+    by("parallel").closest("label").hidden=false;
+    by("parallel").disabled=true;
+    by("parallel").title="AIPerf cannot reserve a second GPU on the automatic Ollama endpoint.";
+    for (const id of ["optimize-model","benchmark-fan-override","benchmark-fan-percent"]) {
+      const field=by(id); if (!field) continue;
+      if (!aiActive) field.dataset.previousDisabled=String(field.disabled);
+      field.disabled=true; field.title="This control requires a benchmark with an explicitly assigned GPU.";
+    }
     aiActive = true;
     if (!aiModels && !aiPending) {
       aiPending = api({op:"aiperf-models"}).then(data=>{
@@ -704,7 +746,7 @@ function sharedChoices() {
     configureDuration("aiperf");
     by("placement").disabled=false;
     by("schedule").disabled=by("placement").value==="now";
-    by("cooldown").closest(".settingField, label").hidden=true;
+    by("cooldown").closest(".settingField, label").hidden=false;
     if (model.value !== aiCurrentModel) {
       aiCurrentModel=model.value; aiInfo=null;
       const requested=model.value;
@@ -712,7 +754,7 @@ function sharedChoices() {
         if (requested===aiCurrentModel && suite.value==="aiperf") {aiInfo=data;showAiSettings();}
       }).catch(error=>{if(requested===aiCurrentModel) message(error.message,true);});
     }
-    aiControls();
+    requestControls(true);
     if (aiReplay && aiModels) {
       if (aiModels.includes(aiReplay.model)) model.value=aiReplay.model;
       const seconds=aiReplay.measurement_seconds || 0;
@@ -728,6 +770,15 @@ function sharedChoices() {
     return;
   }
   if (aiActive) {
+    for (const field of [gpu,backend,by("cooldown")]) {
+      field.querySelector('option[value="aiperf-auto"]')?.remove();
+      field.value=field.dataset.beforeAiperf; field.disabled=false;
+    }
+    for (const id of ["optimize-model","benchmark-fan-override","benchmark-fan-percent"]) {
+      const field=by(id); if (!field) continue;
+      field.disabled=field.dataset.previousDisabled==="true"; field.removeAttribute("title");
+    }
+    by("parallel").removeAttribute("title");
     aiActive=false; aiModels=null; aiCurrentModel=""; aiInfo=null;
     if (by("aiperf-settings")) by("aiperf-settings").hidden=true;
     const previous=model.value;
