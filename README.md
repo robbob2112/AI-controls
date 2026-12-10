@@ -12,7 +12,7 @@ The installer checks Python and Ollama, installs missing prerequisites with WinG
 
 Benchmark Control prefers NVIDIA CUDA where detected. The GPU selector also offers adapters detected by the Vulkan runtime. The 32-token GPU test measures prompt ingestion and generation on the selected adapter. Longer runs require a matching temperature sensor. Installers can use `-Engine` and `-VulkanEngine` to select reviewed local executables.
 
-On HAL, choose **AIPerf · streaming chat** in Benchmark Control to queue a short test against the local Ollama endpoint. The initial preset supports Qwen2.5 7B Q4_K_M and Qwen4 35B-A3B. Results record median latency to first token, end-to-end latency and output rate after one warmup and three measured requests. Ollama controls device placement.
+On HAL, choose **AIPerf · streaming chat** in Benchmark Control to queue a short test against the local Ollama endpoint. Select any installed chat-capable Ollama model. Use the quick three-request preset or a custom duration in seconds, minutes or hours. Advanced settings control concurrency, warmup requests and the output cap. Results record the completed request count, median latency to first token, end-to-end latency and output rate. Ollama controls device placement.
 
 Source snapshot of AI Chat, Model Control, the status dashboard, hardware monitoring and cooling, and Benchmark Control.
 

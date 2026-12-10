@@ -135,11 +135,25 @@ def create(data):
 def build_entries(data,gpu,placement):
     if data.get('suite') == 'aiperf':
         model = data.get('model')
-        if model not in {item['name'] for item in installed_models()}:
+        tags = get(runner_port('ollama'), '/api/tags')['models']
+        if model not in {item['name'] for item in tags}:
             raise ValueError('Select an installed Ollama model')
+        with local(runner_port('ollama'), '/api/show', {'model': model}) as response:
+            capabilities = json.load(response).get('capabilities', [])
+        if capabilities and 'completion' not in capabilities:
+            raise ValueError('This model does not support chat completion')
+        seconds = data.get('seconds', 0)
+        if type(seconds) is not int or seconds < 0:
+            raise ValueError('Enter a positive measurement duration or choose the quick test')
         job = {'version': 1, 'kind': 'benchmark', 'profile': 'aiperf',
-               'model': model, 'gpu': 'server', 'timeout_seconds': 600,
+               'model': model, 'gpu': 'server', 'timeout_seconds': seconds + 600,
                'label': 'AIPerf streaming chat'}
+        if 'settings' in data:
+            job['settings'] = data['settings']
+        if seconds:
+            job['measurement_seconds'] = seconds
+        if placement != 'now' and data.get('not_before'):
+            job['not_before'] = data['not_before']
         worker.validate(job)
         return [(Q.pending / ('new-aiperf-' + uuid.uuid4().hex + '.json'), job)]
     backend,suite=data.get('backend'),data.get('suite')
@@ -385,6 +399,15 @@ def dispatch(data):
         import sys
         import normiebench_control
         return normiebench_control.dispatch(data,sys.modules[__name__])
+    if operation == 'aiperf-models':
+        return {'models': [item['name'] for item in get(runner_port('ollama'), '/api/tags')['models']]}
+    if operation == 'aiperf-capabilities':
+        model = data.get('model')
+        if model not in {item['name'] for item in get(runner_port('ollama'), '/api/tags')['models']}:
+            raise ValueError('Choose an installed Ollama model')
+        with local(runner_port('ollama'), '/api/show', {'model': model}) as response:
+            info = json.load(response)
+        return {'capabilities': info.get('capabilities', []), 'parameters': info.get('parameters', '')}
     if operation in ('create','reorder','pull') and not mutable():raise ValueError('Queue controls activate after the current worker is upgraded.')
     if operation in ('replay-preview','replay'):return replay(data)
     if operation=='create':return create(data)

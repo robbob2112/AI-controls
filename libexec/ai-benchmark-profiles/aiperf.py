@@ -18,8 +18,9 @@ ROOT = Path("/opt/hal-aiperf")
 PROMPT = "Explain in plain English how a graphics processor helps a language model generate a response."
 
 
-def run(model, evidence):
-    tokenizer = ROOT / "tokenizers" / TOKENIZERS[model]
+def run(model, evidence, seconds=0, settings=None):
+    settings = {"concurrency":1, "warmup":1, "max_tokens":64, **(settings or {})}
+    tokenizer = ROOT / "tokenizers" / TOKENIZERS.get(model, "qwen2.5")
     with tempfile.TemporaryDirectory(prefix="aiperf-") as scratch:
         folder = Path(scratch)
         user = pwd.getpwnam("nobody")
@@ -29,9 +30,12 @@ def run(model, evidence):
                 "--url", "http://127.0.0.1:11434", "--endpoint-type", "chat",
                 "--streaming", "--use-server-token-count", "--tokenizer", str(tokenizer),
                 "--input-file", "prompt.jsonl", "--custom-dataset-type", "single_turn",
-                "--extra-inputs", "max_tokens:64", "--request-count", "3",
-                "--warmup-request-count", "1", "--concurrency", "1",
+                "--extra-inputs", "max_tokens:"+str(settings["max_tokens"]),
+                "--concurrency", str(settings["concurrency"]),
                 "--artifact-dir", "profile", "--ui", "none"]
+        if settings["warmup"]:
+            args.extend(["--warmup-request-count", str(settings["warmup"])])
+        args.extend(["--benchmark-duration", str(seconds)] if seconds else ["--request-count", "3"])
         subprocess.run(args, cwd=folder, user=user.pw_uid, group=user.pw_gid,
                        extra_groups=[], env={"HOME": scratch, "PATH": "/usr/bin:/bin",
                                              "HF_HUB_OFFLINE": "1"}, check=True)
@@ -45,10 +49,15 @@ def run(model, evidence):
         shutil.copyfile(folder / "profile/profile_export_aiperf.json", evidence / "aiperf.json")
     with urlopen("http://127.0.0.1:11434/api/ps", timeout=5) as response:
         placement = next((m for m in json.load(response)["models"] if m["name"] == model), {})
-    settings = f"Median first token {first:g} ms · request {latency:g} ms · 3 requests, 64-token cap"
+    export = json.loads((evidence / "aiperf.json").read_text())
+    count = int(export["completed_request_count"]["avg"])
+    duration = f"{seconds} s timed" if seconds else "Quick test"
+    settings = f"{duration} · Median first token {first:g} ms · request {latency:g} ms · {count} completed requests, {settings['max_tokens']}-token cap"
     return {"rows": [{"model": model, "gpu": "Ollama auto", "backend": "AIPerf",
-                      "streams": 1, "rate": rate, "settings": settings}],
+                      "streams": settings["concurrency"], "rate": rate, "settings": settings}],
             "aiperf": {"ttft_ms": first, "request_ms": latency, "output_tokens_per_s": rate,
+                       "requested_seconds": seconds or None, "completed_requests": count,
+                       "effective_settings": settings,
                        "placement": placement}}
 
 
@@ -56,7 +65,8 @@ if __name__ == "__main__":
     spec = Path(sys.argv[1])
     output = spec.with_name("results.json")
     try:
-        result = run(json.loads(spec.read_text())["model"], spec.parent)
+        job = json.loads(spec.read_text())
+        result = run(job["model"], spec.parent, job.get("measurement_seconds", 0), job.get("settings"))
     except Exception as error:
         output.write_text(json.dumps({"error": str(error)}))
         raise

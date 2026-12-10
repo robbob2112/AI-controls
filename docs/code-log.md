@@ -109,3 +109,5 @@ Published the dashboard page and read-only route for standardized coding benchma
 ## 2026-12-10 — Windows installation and HAL AIPerf
 
 Added the Windows bootstrap for shared Chat and Model Control, selectable Vulkan adapters and a fixed 32-token adapter test. Added a queued AIPerf streaming preset for the two Qwen models, with server token accounting and saved response latency and throughput.
+
+AIPerf now reuses the standard model, duration and queue-placement controls. The queue validates installed models against Ollama capabilities, supports timed runs and records effective settings. The form identifies saved benchmark settings by source.

@@ -99,6 +99,27 @@ async function mutate(data){
 let durationSuite;
 function configureDuration(fixed){
  const select=el('duration'),minutes=el('minutes');
+ let units=el('aiperf-units');
+ if (units) units.hidden=fixed!=='aiperf';
+ if (fixed === 'aiperf') {
+  if (!units) {
+   units=document.createElement('select'); units.id='aiperf-units'; units.setAttribute('aria-label','Duration unit');
+   units.replaceChildren(...[['seconds',1],['minutes',60],['hours',3600]].map(([t,v])=>new Option(t,v)));
+   minutes.after(units);
+  }
+  const caption=el('customDuration').firstChild;
+  if (caption.nodeType===Node.TEXT_NODE) caption.textContent='Custom duration ';
+
+  if (durationSuite !== fixed) {
+   durationSuite = fixed;
+   select.replaceChildren(...[['0','Quick · 3 requests'],['10','10 seconds'],['60','1 minute'],['300','5 minutes'],['3600','1 hour'],['custom','Custom…']].map(([v,t])=>new Option(t,v)));
+   minutes.min='0'; units.value='60'; minutes.removeAttribute('max'); minutes.value=1;
+  }
+  el('timeLabel').textContent='Duration';
+  el('customDuration').hidden=select.value!=='custom'; minutes.disabled=select.value!=='custom';
+  return;
+ }
+ if (units && el('customDuration').firstChild.nodeType===Node.TEXT_NODE) el('customDuration').firstChild.textContent='Custom duration (minutes)';
  if(durationSuite!==fixed){
   durationSuite=fixed;
   const choices=fixed?[[600,'10 minutes'],[1800,'30 minutes'],[3600,'1 hour'],[7200,'2 hours'],[14400,'4 hours'],[28800,'8 hours']]:
@@ -252,6 +273,7 @@ el('create').onsubmit=event=>{
 el('pull').onsubmit=event=>{event.preventDefault();mutate({op:'pull',model:el('pullName').value.trim()})};
 function fillBenchmark(job,label){
  if (job.profile === 'aiperf') {
+   aiReplay = job;
    el('suite').value = 'aiperf';
    el('model').value = job.model;
    configure();
@@ -588,6 +610,58 @@ function refreshModels() {
   }
   if (model.selectedOptions[0]?.disabled) model.value=Array.from(model.options).find(item=>!item.disabled)?.value || "";
 }
+let aiModels, aiPending, aiCurrentModel = "", aiInfo;
+let aiActive = false, aiReplay = null;
+const aiFields = {
+  concurrency:["Concurrent requests",1,1],
+  warmup:["Warmup requests",1,0],
+  max_tokens:["Maximum output tokens",64,1]
+};
+function aiControls() {
+  const advanced=by("advanced");
+  advanced.closest("details").hidden=false;
+  if (!by("aiperf-concurrency")) {
+    advanced.replaceChildren();
+    for (const [key,[name,defaultValue,min]] of Object.entries(aiFields)) {
+      const label=document.createElement("label"), input=document.createElement("input");
+      input.type="number"; input.step="1"; input.min=min; input.value=defaultValue;
+      input.id="aiperf-"+key;
+      label.append(name+" (default "+defaultValue+")",input); advanced.append(label);
+    }
+  }
+  const saved=catalog?.model_defaults?.[JSON.stringify(["aiperf",model.value,"ollama"])];
+  for (const [key,[,defaultValue,min]] of Object.entries(aiFields)) {
+    const input=by("aiperf-"+key), label=input.parentElement;
+    label.querySelector("button")?.remove();
+    const value=saved?.tuning?.[key];
+    if (!Number.isSafeInteger(value) || value<min || value===defaultValue) continue;
+    const button=document.createElement("button"); button.type="button";
+    button.textContent="Use "+value+" · saved AIPerf / Ollama";
+    button.onclick=()=>{input.value=value;}; label.append(button);
+  }
+}
+function showAiSettings() {
+  let note = by("aiperf-settings");
+  if (!note) {
+    note = document.createElement("p"); note.id = "aiperf-settings";
+    by("createButton").parentElement.before(note);
+  }
+  note.hidden = false;
+  const name = model.value;
+  const supported = !aiInfo?.capabilities?.length || aiInfo.capabilities.includes("completion");
+  const references = Object.entries(catalog?.model_defaults || {}).flatMap(([key,preset])=>{
+    const [source, savedModel, engine] = JSON.parse(key);
+    if (savedModel !== name) return [];
+    const values = preset.flags?.join(" ") || Object.entries(preset.tuning || {}).map(([k,v])=>k+"="+v).join(", ");
+    return values ? [source+" / "+engine+": "+values] : [];
+  });
+  note.textContent = "Ollama auto. "+
+    (!supported ? "This model does not support chat completions. " : "")+
+    (aiInfo?.parameters ? "Model defaults: "+aiInfo.parameters.trim().replace(/\n/g,", ")+". " : "")+
+    (references.length ? "Saved settings from other benchmarks (reference only): "+references.join("; ")+". " : "")+
+    "GPU placement and engine tuning are managed by the serving endpoint.";
+  by("createButton").disabled = !state?.editable || !name || !supported || !aiInfo;
+}
 function sharedChoices() {
   const normie = suite.value==="normiebench";
   const evalRun=isEval();
@@ -613,19 +687,52 @@ function sharedChoices() {
   gpu.closest(".settingField, label").hidden = aiperf;
   backend.closest(".settingField, label").hidden = aiperf;
   if (aiperf) {
-    for (const option of model.options) {
-      option.disabled = !["qwen4:35b-a3b","qwen2.5:7b-instruct-q4_K_M"].includes(option.value);
-      if (option.dataset.baseLabel) option.text = option.dataset.baseLabel;
+    aiActive = true;
+    if (!aiModels && !aiPending) {
+      aiPending = api({op:"aiperf-models"}).then(data=>{
+        aiModels=data.models; if (suite.value==="aiperf") sharedChoices();
+      }).catch(error=>message(error.message,true)).finally(()=>{aiPending=null;});
     }
-    if (!model.value || model.selectedOptions[0]?.disabled)
-      model.value = Array.from(model.options).find(option=>!option.disabled)?.value || "";
-    extra.hidden = true;
-    by("placement").closest(".settingField, label").hidden = true;
-    by("schedule").closest(".settingField, label").hidden = true;
-    by("cooldown").closest(".settingField, label").hidden = true;
-    by("createButton").disabled = !state?.editable || !model.value;
+    if (aiModels && JSON.stringify(Array.from(model.options,o=>o.value))!==JSON.stringify(aiModels)) {
+      const previous=aiReplay?.model || model.value;
+      model.replaceChildren(...aiModels.map(name=>new Option(name,name)));
+      if (aiModels.includes(previous)) model.value=previous;
+    }
+    extra.hidden=true;
+    by("duration").closest(".settingField, label").hidden=false;
+    by("duration").disabled=false;
+    configureDuration("aiperf");
+    by("placement").disabled=false;
+    by("schedule").disabled=by("placement").value==="now";
+    by("cooldown").closest(".settingField, label").hidden=true;
+    if (model.value !== aiCurrentModel) {
+      aiCurrentModel=model.value; aiInfo=null;
+      const requested=model.value;
+      if (requested) api({op:"aiperf-capabilities", model:requested}).then(data=>{
+        if (requested===aiCurrentModel && suite.value==="aiperf") {aiInfo=data;showAiSettings();}
+      }).catch(error=>{if(requested===aiCurrentModel) message(error.message,true);});
+    }
+    aiControls();
+    if (aiReplay && aiModels) {
+      if (aiModels.includes(aiReplay.model)) model.value=aiReplay.model;
+      const seconds=aiReplay.measurement_seconds || 0;
+      const duration=by("duration");
+      duration.value=Array.from(duration.options,o=>o.value).includes(String(seconds)) ? String(seconds) : "custom";
+      configureDuration("aiperf");
+      if (duration.value==="custom") { by("minutes").value=seconds; by("aiperf-units").value="1"; }
+      for (const [key,[,defaultValue]] of Object.entries(aiFields)) by("aiperf-"+key).value=aiReplay.settings?.[key] ?? defaultValue;
+      aiReplay=null;
+    }
+    showAiSettings();
     by("createButton").textContent = "Queue AIPerf test";
     return;
+  }
+  if (aiActive) {
+    aiActive=false; aiModels=null; aiCurrentModel=""; aiInfo=null;
+    if (by("aiperf-settings")) by("aiperf-settings").hidden=true;
+    const previous=model.value;
+    model.replaceChildren(...(state?.models||[]).filter(item=>item.benchmark).map(item=>new Option(modelOptionLabel(item),item.name)));
+    if (Array.from(model.options,o=>o.value).includes(previous)) model.value=previous;
   }
   for (const id of ["placement","schedule","cooldown"]) by(id).closest(".settingField, label").hidden = false;
   if (!special) {
@@ -849,7 +956,13 @@ setInterval(refreshOptimization, 7000);
 form.onsubmit = async event => {
   if (suite.value === "aiperf") {
     event.preventDefault();
-    return mutate({op:"create",suite:"aiperf",model:model.value,placement:"end"});
+    const placement=by("placement").value;
+    const custom=by("duration").value==="custom";
+    const seconds=custom ? Math.round(Number(by("minutes").value)*Number(by("aiperf-units").value)) : Number(by("duration").value);
+    if (!Number.isSafeInteger(seconds) || seconds < (custom ? 1 : 0)) return message("Enter at least one second.",true);
+    const settings=Object.fromEntries(Object.entries(aiFields).map(([key])=>[key,Number(by("aiperf-"+key).value)]));
+    return mutate({op:"create",suite:"aiperf",model:model.value,placement,seconds,settings,
+      not_before:placement==="now"?null:scheduled(by("schedule").value)});
   }
   if (suite.value!=="normiebench" && !standard.has(suite.value)) {
     applyLegacyDefaults();

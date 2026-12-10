@@ -106,10 +106,18 @@ def validate(spec):
         if 'fan_percent' in spec:common.add('fan_percent')
         profile=spec.get('profile')
         if profile == 'aiperf':
-            if (set(spec) - {'version','kind','profile','label','model','gpu','timeout_seconds','pair_id'}
-                    or spec.get('gpu') != 'server' or spec.get('timeout_seconds') != 600
-                    or spec.get('model') not in {'qwen4:35b-a3b','qwen2.5:7b-instruct-q4_K_M'}):
-                raise ValueError('Select a supported AIPerf model and endpoint preset')
+            settings = spec.get('settings', {})
+            minimum = {'concurrency': 1, 'warmup': 0, 'max_tokens': 1}
+            if not isinstance(settings, dict) or any(
+                    key not in minimum or type(value) is not int or value < minimum[key]
+                    for key, value in settings.items()):
+                raise ValueError('Invalid AIPerf request settings')
+            seconds = spec.get('measurement_seconds', 0)
+            if (set(spec) - {'version','kind','profile','label','model','gpu','timeout_seconds','pair_id','not_before','measurement_seconds','settings'}
+                    or type(seconds) is not int or seconds < 0
+                    or spec.get('timeout_seconds') != seconds + 600 or spec.get('gpu') != 'server'
+                    or not isinstance(spec.get('model'), str) or not spec['model'] or spec['model'].startswith('-')):
+                raise ValueError('Invalid AIPerf model or duration')
             return
         if profile == 'local-suite':
             from ai_local_queue_profile import validate_job
