@@ -248,6 +248,20 @@ def replay(data):
     return {'message':label+' queued. New '+job['kind']+' file created.'}
 
 
+def pending_token(job):
+    return hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()
+
+
+def terminate_pending(data):
+    with worker.schedule_lock(Q.root):
+        recover_rewrite()
+        for path, job in jobs():
+            if path.name == data.get('file') and job and pending_token(job) == data.get('token'):
+                path.unlink()
+                return {'message': 'Pending queue item terminated.'}
+    raise ValueError('This item is no longer pending or has changed. Refresh the queue.')
+
+
 def reorder(data):
     filename=data.get('file');direction=data.get('direction')
     if direction not in ('up','down'):raise ValueError('Choose up or down')
@@ -424,9 +438,10 @@ def dispatch(data):
         with local(runner_port('ollama'), '/api/show', {'model': model}) as response:
             info = json.load(response)
         return {'capabilities': info.get('capabilities', []), 'parameters': info.get('parameters', '')}
-    if operation in ('create','reorder','pull') and not mutable():raise ValueError('Queue controls activate after the current worker is upgraded.')
+    if operation in ('create','reorder','terminate-pending','pull') and not mutable():raise ValueError('Queue controls activate after the current worker is upgraded.')
     if operation in ('replay-preview','replay'):return replay(data)
     if operation=='create':return create(data)
+    if operation=='terminate-pending':return terminate_pending(data)
     if operation=='reorder':return reorder(data)
     if operation=='terminate':return terminate(data)
     if operation=='model-delete':return delete_models(data)
@@ -501,7 +516,7 @@ def dispatch(data):
     for run in current:
         if run['job'].get('profile')=='b65-sycl-hours':
             loaded.append({'name':run['job']['model'],'backend':'Benchmark SYCL'})
-    return {'pending':[dict(file=p.name,**{k:v for k,v in job.items() if k!='file'}) for p,job in jobs()],
+    return {'pending':[dict(file=p.name,token=pending_token(job),**{k:v for k,v in job.items() if k not in ('file','token')}) for p,job in jobs()],
             'running':current,'models':models,'loaded':loaded,'pull':PULL,'options':tuning.OPTIONS,'cpu_options':tuning.cpu_options(),'editable':mutable()}
 
 

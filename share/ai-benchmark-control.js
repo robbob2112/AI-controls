@@ -247,7 +247,8 @@ function render(data){
   cell(row,item.not_before?when(Date.parse(item.not_before)/1000):'Eligible now');
   const controls=cell(row,'');controls.className='actions';
   controls.append(action('Up',()=>mutate({op:'reorder',file:item.file,direction:'up'}),!data.editable||index===0),
-   action('Down',()=>mutate({op:'reorder',file:item.file,direction:'down'}),!data.editable||index===data.pending.length-1));
+   action('Down',()=>mutate({op:'reorder',file:item.file,direction:'down'}),!data.editable||index===data.pending.length-1),
+   action('Terminate',()=>mutate({op:'terminate-pending',file:item.file,token:item.token}),!data.editable));
  }
 }
 async function refresh(){

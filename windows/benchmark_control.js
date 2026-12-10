@@ -182,7 +182,7 @@ function renderQueue(state) {
     row.insertCell().textContent = job.earliest ? new Date(job.earliest * 1000).toLocaleString() : "Next available";
     const actions = row.insertCell();
     for (const [label, action, disabled] of [["Up", "up", !index], ["Down", "down", index === pending.length - 1],
-                                            ["Remove", "remove", false]]) {
+                                            ["Terminate", "remove", false]]) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
