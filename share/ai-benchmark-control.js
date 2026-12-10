@@ -747,9 +747,7 @@ function showAiSettings() {
 function updateRuntime() {
   const field=by("queue-runtime"), custom=by("queue-runtime-seconds");
   if (!field) return;
-  const selected=by("duration").value;
-  const seconds=selected==="custom" ? Number(by("minutes").value)*Number(by("aiperf-units")?.value || 1) : Number(selected);
-  field.options[0].text="Automatic · "+durationClock(1040+(Number.isFinite(seconds)?seconds:0));
+  field.options[0].text="Automatic · 01:00:00";
   custom.hidden=field.value!=="custom" || field.disabled;
   custom.disabled=custom.hidden;
   custom.required=!custom.hidden;
@@ -776,7 +774,7 @@ function sharedChoices() {
     runtime=document.createElement("select"); runtime.id="queue-runtime";
     for (const [name,value] of [["Automatic","auto"],["Custom · seconds","custom"],["Disabled","off"]]) runtime.add(new Option(name,value));
     const custom=document.createElement("input"); custom.id="queue-runtime-seconds"; custom.type="number";
-    custom.setAttribute("aria-label","Custom queue runtime in seconds"); custom.min="1"; custom.step="1"; custom.value="1040";
+    custom.setAttribute("aria-label","Custom queue runtime in seconds"); custom.min="1"; custom.step="1"; custom.value="3600";
     const title=document.createElement("span"); title.append("Queue runtime limit",hint);
     field.append(title,runtime,custom); count.closest("label").after(field);
     runtime.onchange=updateRuntime;
@@ -1150,7 +1148,7 @@ form.onsubmit = async event => {
       settings.request_count=count.valueAsNumber;
     }
     const runtime=by("queue-runtime").value;
-    const limit=runtime==="off"?0:runtime==="custom"?by("queue-runtime-seconds").valueAsNumber:seconds+1040;
+    const limit=runtime==="off"?0:runtime==="custom"?by("queue-runtime-seconds").valueAsNumber:3600;
     if (!Number.isSafeInteger(limit) || limit<0 || (runtime==="custom" && limit<1)) return message("Enter a positive queue runtime in seconds.",true);
     return mutate({op:"create",suite:"aiperf",queue_runtime_seconds:limit,model:model.value,placement,seconds,settings,gpu:gpu.value,backend:backend.value,tuning:readTuning(),
       parallel:!by("parallel").disabled && by("parallel").checked,cooldown:Number(by("cooldown").value)>0,
