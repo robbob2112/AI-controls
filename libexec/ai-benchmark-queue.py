@@ -107,7 +107,7 @@ def validate(spec):
         profile=spec.get('profile')
         if profile == 'aiperf':
             settings = spec.get('settings', {})
-            minimum = {'concurrency': 1, 'warmup': 0, 'max_tokens': 1}
+            minimum = {'request_count': 1, 'concurrency': 1, 'warmup': 0, 'max_tokens': 1}
             if not isinstance(settings, dict) or any(
                     key not in minimum or type(value) is not int or value < minimum[key]
                     for key, value in settings.items()):

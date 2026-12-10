@@ -40,7 +40,11 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
                 args.extend(["--extra-inputs", f"{key}:{tuning[key]}"])
         if settings["warmup"]:
             args.extend(["--warmup-request-count", str(settings["warmup"])])
-        args.extend(["--benchmark-duration", str(seconds)] if seconds else ["--request-count", "3"])
+        if seconds:
+            args.extend(["--benchmark-duration", str(seconds)])
+        count = settings.get("request_count", None if seconds else 3)
+        if count is not None:
+            args.extend(["--request-count", str(count)])
         subprocess.run(args, cwd=folder, user=user.pw_uid, group=user.pw_gid,
                        extra_groups=[], env={"HOME": scratch, "PATH": "/usr/bin:/bin",
                                              "HF_HUB_OFFLINE": "1"}, check=True)

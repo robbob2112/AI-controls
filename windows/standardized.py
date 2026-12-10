@@ -42,7 +42,7 @@ LIVE_FILES = {
     "test6.jsonl": "bb4c364f71921c4495a6ad15abe1a927350b720009f4933e2e71f8af0f6fd1f5",
 }
 OPTIONS = {"context": (512, 65536, 8192), "max_tokens": (1, 8192, 1024),
-           "seed": (0, 2147483647, 42), "limit": (0, 1140, 0), "duration": (1, 86400, 3600)}
+           "seed": (0, 2147483647, 42), "limit": (0, 1140, 0), "duration": (1, 86400, 10)}
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -55,7 +55,7 @@ def suite_catalog(requirements=None):
 
 
 def settings(values):
-    if not isinstance(values, dict) or values.keys() - (OPTIONS.keys() | {"temperature"}):
+    if not isinstance(values, dict) or values.keys() - (OPTIONS.keys() | {"temperature", "request_count"}):
         raise ValueError("Choose supported coding suite settings")
     result = {}
     for name, (low, high, default) in OPTIONS.items():
@@ -63,6 +63,11 @@ def settings(values):
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"{name} must be between {low} and {high}")
         result[name] = value
+    if "request_count" in values:
+        count = values["request_count"]
+        if type(count) is not int or count < 1:
+            raise ValueError("Number of requests must be a positive whole number")
+        result["request_count"] = count
     value = values.get("temperature", 0)
     if type(value) not in (int, float) or not 0 <= value <= 2:
         raise ValueError("Temperature must be between 0 and 2")
@@ -285,6 +290,8 @@ class EvalPlus:
         try:
             with ThreadPoolExecutor(max_workers=1) as worker:
                 for index, task in enumerate(cycle(tasks) if duration else tasks, 1):
+                    if duration and config.get("request_count") is not None and index > config["request_count"]:
+                        return
                     if deadline and time.monotonic() >= deadline:
                         return
                     if "question" in task:

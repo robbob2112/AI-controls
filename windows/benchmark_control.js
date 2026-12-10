@@ -6,7 +6,7 @@ let refreshing = false;
 let approvedPlan;
 let replayed = false;
 const codingFields = {context: "coding-context", max_tokens: "coding-tokens",
-  temperature: "coding-temperature", seed: "coding-seed", limit: "coding-limit", duration: "coding-duration"};
+  temperature: "coding-temperature", seed: "coding-seed", limit: "coding-limit", request_count: "coding-count", duration: "coding-duration"};
 
 async function request(path, data) {
   const response = await fetch(path, data ? {
@@ -25,6 +25,7 @@ function controls() {
   by("optimize-all").disabled ||= coding;
   by("run").textContent = coding ? "Run selected suite" : "Run NormieBench";
   by("coding-settings").hidden = !coding;
+  by("coding-count").disabled = by("suite").value !== "timed";
   by("coding-duration-field").hidden = by("suite").value !== "timed";
   const reading = selectedState?.engines[by("backend").value]?.gpu === selectedState?.gpu.gpu ? selectedState?.gpu.temperature : null;
   const temperatureReady = Number.isFinite(reading) && reading > 0 && reading < 150;
@@ -216,7 +217,7 @@ function preview(optimize, chosenSettings, all = false) {
       : `${build.device} · ${backend.toUpperCase()} · ${build.label}`}`,
     `GPU: ${selectedState.engines[backend].gpu}`,
     ...(coding ? [`${coding.name} ${coding.version}: ${Math.min(codingSettings.limit || coding.tasks, coding.tasks)} of ${coding.tasks} cases.`,
-      ...(suite === "timed" ? [`Repeats cases for ${codingSettings.duration} seconds once the model is ready.`] : []),
+      ...(suite === "timed" ? [`Up to ${codingSettings.request_count} requests within ${codingSettings.duration} seconds once the model is ready.`] : []),
       "Generates answers with the local model and grades them in the offline container."]
       : [...selectedState.workloads.map(row => `${row.name}: ${row.prompt_tokens} prompt tokens / ${row.generated_tokens} generated tokens`),
         optimize ? "Sweep batches 128–2048 and f16/q8_0/q4_0 KV caches. Confirm the three fastest configurations."

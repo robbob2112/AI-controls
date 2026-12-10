@@ -60,8 +60,9 @@
       <label>Seed <input id="coding-seed" type="number" value="42" min="0" max="2147483647"></label>
       <label>Task limit <input id="coding-limit" type="number" value="0" min="0" max="1140"
         title="Zero uses the full release; a smaller number is reported as a subset."></label>
-      <label id="coding-duration-field" hidden>Duration (seconds) <input id="coding-duration" type="number"
-        value="3600" min="1" max="86400"></label>
+      <label id="coding-count-field">Number of requests <input id="coding-count" type="number" value="1" min="1" step="1" required></label>
+      <label id="coding-duration-field" hidden>Time limit (seconds) <input id="coding-duration" type="number"
+        value="10" min="1" max="86400" required></label>
     </div>
     <label for="benchmark-json">Load benchmark JSON</label>
     <input id="benchmark-json" type="file" accept=".json,application/json">

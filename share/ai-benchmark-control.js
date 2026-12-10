@@ -112,10 +112,10 @@ function configureDuration(fixed){
 
   if (durationSuite !== fixed) {
    durationSuite = fixed;
-   select.replaceChildren(...[['0','Quick · 3 requests'],['10','10 seconds'],['60','1 minute'],['300','5 minutes'],['3600','1 hour'],['custom','Custom…']].map(([v,t])=>new Option(t,v)));
+   select.replaceChildren(...[['10','10 seconds'],['0','No time limit'],['60','1 minute'],['300','5 minutes'],['3600','1 hour'],['custom','Custom…']].map(([v,t])=>new Option(t,v)));
    minutes.min='0'; units.value='60'; minutes.removeAttribute('max'); minutes.value=1;
   }
-  el('timeLabel').textContent='Duration';
+  el('timeLabel').textContent='Time limit';
   el('customDuration').hidden=select.value!=='custom'; minutes.disabled=select.value!=='custom';
   return;
  }
@@ -271,6 +271,7 @@ el('create').onsubmit=event=>{
  }catch(error){message(error.message,true)}
 };
 el('pull').onsubmit=event=>{event.preventDefault();mutate({op:'pull',model:el('pullName').value.trim()})};
+let aiReplay = null;
 function fillBenchmark(job,label){
  if (job.profile === 'aiperf') {
    aiReplay = job;
@@ -611,7 +612,7 @@ function refreshModels() {
   if (model.selectedOptions[0]?.disabled) model.value=Array.from(model.options).find(item=>!item.disabled)?.value || "";
 }
 let aiModels, aiPending, aiCurrentModel = "", aiInfo;
-let aiActive = false, aiReplay = null;
+let aiActive = false;
 const aiFields = {
   concurrency:["Concurrent requests",1,1],
   warmup:["Warmup requests",1,0],
@@ -681,6 +682,16 @@ function sharedChoices() {
   const evalRun=isEval();
   const standardSuite = standard.get(suite.value);
   const aiperf = suite.value === "aiperf";
+  let count=by("measurementRequests");
+  if (!count) {
+    const field=document.createElement("label");
+    field.textContent="Number of requests";
+    field.title="Maximum measured requests. Warmup requests are counted separately. Leave blank for a time-only AIPerf run.";
+    count=document.createElement("input"); count.id="measurementRequests"; count.type="number";
+    count.min="1"; count.step="1"; count.value="1"; field.append(count);
+    by("duration").closest(".settingField, label").before(field);
+  }
+  count.disabled=!aiperf;
   const special = normie || !!standardSuite || aiperf;
   by("normie-status").hidden = !special;
   by("normie-default-controls").hidden = special && !normie && !evalRun;
@@ -768,6 +779,7 @@ function sharedChoices() {
     if (aiReplay && aiModels) {
       if (aiModels.includes(aiReplay.model)) model.value=aiReplay.model;
       const seconds=aiReplay.measurement_seconds || 0;
+      count.value=aiReplay.settings?.request_count ?? (seconds ? "" : 3);
       const duration=by("duration");
       duration.value=Array.from(duration.options,o=>o.value).includes(String(seconds)) ? String(seconds) : "custom";
       configureDuration("aiperf");
@@ -1020,6 +1032,11 @@ form.onsubmit = async event => {
     const seconds=custom ? Math.round(Number(by("minutes").value)*Number(by("aiperf-units").value)) : Number(by("duration").value);
     if (!Number.isSafeInteger(seconds) || seconds < (custom ? 1 : 0)) return message("Enter at least one second.",true);
     const settings=Object.fromEntries(Object.entries(aiFields).map(([key])=>[key,Number(by("aiperf-"+key).value)]));
+    const count=by("measurementRequests");
+    if (count.value!=="") {
+      if (!Number.isSafeInteger(count.valueAsNumber) || count.valueAsNumber<1) return message("Enter a positive whole number of requests.",true);
+      settings.request_count=count.valueAsNumber;
+    } else if (!seconds) return message("Enter a request count or a time limit.",true);
     return mutate({op:"create",suite:"aiperf",model:model.value,placement,seconds,settings,gpu:gpu.value,backend:backend.value,tuning:readTuning(),
       parallel:!by("parallel").disabled && by("parallel").checked,cooldown:Number(by("cooldown").value)>0,
       cooldown_seconds:60*Number(by("cooldown").value),
