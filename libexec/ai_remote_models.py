@@ -305,6 +305,7 @@ def lookup(data):
                     "label": filename,
                     "url": "https://huggingface.co/" + family + "/blob/main/" + filename,
                     "specs": f"{item['size']/2**30:.2f} GiB GGUF",
+                    "bytes": item["size"],
                 }
             )
         return [

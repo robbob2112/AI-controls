@@ -13,7 +13,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
  .helpTip{display:none;position:absolute;z-index:5;top:100%;left:0;width:min(16rem,72vw);padding:.55rem .7rem;background:#0b1520;border:1px solid #5e768a;border-radius:8px;font-size:.85rem;box-shadow:0 4px 12px #0006}
  .helpBadge:hover+.helpTip,.helpBadge:focus+.helpTip,.helpTip:hover{display:block}
  .settingField>select,.settingField>input{width:100%;box-sizing:border-box;margin-top:6px}
-</style><script src="/llama/benchmark-control.js?v=model-optimization" defer></script></head><body><main>
+</style><script src="/llama/benchmark-control.js?v=engine-build-20261206" defer></script></head><body><main>
 <nav><a href="/llama/model-control">Model Control</a><a href="/llama/">HAL chat</a><a href="http://192.0.2.10/benchmarks">Benchmark results</a></nav>
 <h1>Benchmark Control</h1>
 <p id="availability" class="muted"></p><p id="announcement" role="status"></p>
@@ -22,6 +22,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
 <label>Model<select id="model" required></select></label>
 <label>GPU<select id="gpu"><option value="b65">Intel Arc Pro B65-0 · 04:00.0</option><option value="b65-1">Intel Arc Pro B65-1 · 09:00.0</option><option value="cpu" disabled>HAL CPU</option><option value="compare">Both GPUs · compare separately</option><option value="both">Both GPUs · split one model</option></select></label>
 <label>Backend<select id="backend"><option value="vulkan">Vulkan</option><option value="sycl">SYCL</option><option value="littlebit" disabled>LittleBit CPU</option></select></label>
+<label id="normie-engine-build-row" hidden>llama.cpp build<select id="normie-engine-build"></select></label>
 <label>Test suite<select id="suite"><option value="hourly">Timed workload</option><option value="fixed">Fixed work · 99 cases</option></select></label>
 <label><span id="timeLabel">Duration</span><select id="duration" required><option value="3600">1 hour</option></select></label>
 <label id="customDuration" hidden>Custom duration (minutes)<input id="minutes" type="number" step="any" required disabled></label>

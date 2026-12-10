@@ -373,6 +373,7 @@ const known = [
 ];
 const standard = new Map(known.map(item => [item[0], item]));
 for (const [key,label] of known) suite.add(new Option(label, key));
+suite.add(new Option("AIPerf · streaming chat", "aiperf"));
 suite.add(new Option("NormieBench · five workloads", "normiebench"));
 const backend = by("backend");
 backend.add(new Option("CPU", "cpu"));
@@ -544,6 +545,7 @@ function selection() {
   const selected = value==="both"||value==="compare" ? Object.values(pci) : (address ? [address] : []);
   const data = {
     model:model.value, backend:backend.value, gpus:selected, compare:value==="compare",
+    engine_build:by("normie-engine-build").value || "default",
     ...fanTuning(),
     placement:by("placement").value, cooldown_seconds: Number(by("cooldown").value)*60,
     not_before: by("placement").value!=="now" ? scheduled(by("schedule").value) : null,
@@ -567,15 +569,24 @@ function refreshModels() {
       model.add(option);
     }
   }
-  for (const option of model.options) option.disabled = (suite.value==="normiebench" || isEval()) &&
-    catalog && !Object.hasOwn(catalog.model_files,option.value);
+  for (const option of model.options) {
+    const unavailable = (suite.value==="normiebench" || isEval()) &&
+      catalog && !Object.hasOwn(catalog.model_files,option.value);
+    const reason = unavailable ?
+      catalog.unavailable_models?.[option.value] || "Unavailable for this suite" : "";
+    option.dataset.baseLabel ??= option.text;
+    option.disabled = Boolean(unavailable);
+    option.title = reason;
+    option.text = reason ? option.dataset.baseLabel + " · " + reason : option.dataset.baseLabel;
+  }
   if (model.selectedOptions[0]?.disabled) model.value=Array.from(model.options).find(item=>!item.disabled)?.value || "";
 }
 function sharedChoices() {
   const normie = suite.value==="normiebench";
   const evalRun=isEval();
   const standardSuite = standard.get(suite.value);
-  const special = normie || !!standardSuite;
+  const aiperf = suite.value === "aiperf";
+  const special = normie || !!standardSuite || aiperf;
   by("normie-status").hidden = !special;
   by("normie-default-controls").hidden = special && !normie && !evalRun;
   extra.hidden = !special;
@@ -592,12 +603,34 @@ function sharedChoices() {
   }
   const advanced=by("advanced").closest("details");
   if (advanced) advanced.hidden=special;
+  gpu.closest("label").hidden = aiperf;
+  backend.closest("label").hidden = aiperf;
+  if (aiperf) {
+    for (const option of model.options) {
+      option.disabled = !["qwen4:35b-a3b","qwen2.5:7b-instruct-q4_K_M"].includes(option.value);
+      if (option.dataset.baseLabel) option.text = option.dataset.baseLabel;
+    }
+    if (!model.value || model.selectedOptions[0]?.disabled)
+      model.value = Array.from(model.options).find(option=>!option.disabled)?.value || "";
+    extra.hidden = true;
+    by("placement").closest("label").hidden = true;
+    by("schedule").closest("label").hidden = true;
+    by("cooldown").closest("label").hidden = true;
+    by("createButton").disabled = !state?.editable || !model.value;
+    by("createButton").textContent = "Queue AIPerf test";
+    return;
+  }
+  for (const id of ["placement","schedule","cooldown"]) by(id).closest("label").hidden = false;
   if (!special) {
     for (const option of Array.from(model.options)) if (option.dataset.normieOnly) option.remove();
     for (const option of Array.from(gpu.options)) if (option.dataset.normieOnly) option.remove();
     for (const option of gpu.options) option.disabled=false;
     for (const option of backend.options) option.disabled=option.value==="cpu";
-    for (const row of model.options) row.disabled=false;
+    for (const row of model.options) {
+      row.disabled=false;
+      row.title="";
+      if (row.dataset.baseLabel) row.text=row.dataset.baseLabel;
+    }
     if (backend.value==="cpu") backend.value="vulkan";
     by("createButton").textContent="Queue test";
     originalConfigure();
@@ -646,6 +679,15 @@ function sharedChoices() {
   if (!backend.value || backend.selectedOptions[0]?.disabled) {
     backend.value=Array.from(backend.options).find(option=>!option.disabled)?.value||"";
   }
+  const buildOptions = catalog?.engine_builds?.[backend.value] || [];
+  const build = by("normie-engine-build");
+  if ([...build.options].map(option=>option.value).join("|") !== buildOptions.map(item=>item.id).join("|")) {
+    const previous = build.value;
+    build.replaceChildren(...buildOptions.map(item=>new Option(
+      item.label+(item.id==="default"?" · default":""),item.id)));
+    build.value = buildOptions.some(item=>item.id===previous) ? previous : "default";
+  }
+  by("normie-engine-build-row").hidden=!normie||buildOptions.length<2;
   showTuningChoices(evalRun);
   for (const [key, hidden] of [["gpu_layers",!normie||backend.value==="cpu"],["load_mode",!normie]]) {
     const field = by("normie-knob-"+key);
@@ -674,7 +716,7 @@ function sharedChoices() {
   }
 }
 configure=sharedChoices;
-for (const id of ["model","gpu","backend","suite","placement"]) by(id).onchange=()=>{
+for (const id of ["model","gpu","backend","suite","placement","normie-engine-build"]) by(id).onchange=()=>{
   if (["model","backend","suite"].includes(id)) clearTuningOverrides();
   clearPlan();
   sharedChoices();
@@ -798,6 +840,10 @@ refreshOptimization();
 setInterval(refreshOptimization, 7000);
 
 form.onsubmit = async event => {
+  if (suite.value === "aiperf") {
+    event.preventDefault();
+    return mutate({op:"create",suite:"aiperf",model:model.value,placement:"end"});
+  }
   if (suite.value!=="normiebench" && !standard.has(suite.value)) {
     applyLegacyDefaults();
     return originalSubmit(event);

@@ -105,6 +105,12 @@ def validate(spec):
         benchmark_fans.validate(spec)
         if 'fan_percent' in spec:common.add('fan_percent')
         profile=spec.get('profile')
+        if profile == 'aiperf':
+            if (set(spec) - {'version','kind','profile','label','model','gpu','timeout_seconds'}
+                    or spec.get('gpu') != 'server' or spec.get('timeout_seconds') != 600
+                    or spec.get('model') not in {'qwen4:35b-a3b','qwen2.5:7b-instruct-q4_K_M'}):
+                raise ValueError('Select a supported AIPerf model and endpoint preset')
+            return
         if profile == 'local-suite':
             from ai_local_queue_profile import validate_job
             return validate_job(spec, common)
@@ -258,7 +264,7 @@ class Queue:
 
     def benchmark(self, spec, folder, record, status):
         gpu=spec.get('gpu','r9700')
-        if gpu!='cpu':
+        if gpu not in ('cpu','server'):
             with (self.root/'gpu-clear.lock').open('a') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX)
                 record['evicted_models']=clear_gpu(gpu)
@@ -279,7 +285,7 @@ class Queue:
                 time.sleep(1)
             else:raise RuntimeError('Rear benchmark duty was not applied')
         gpu=spec.get('gpu','r9700')
-        if gpu!='cpu':
+        if gpu not in ('cpu','server'):
             start=sensors(gpu)
             record['starting_temperatures_c']=start
             write_json(self.root/'previous-start.json',{'gpu':gpu,'temperatures':start})
@@ -319,13 +325,13 @@ class Queue:
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid,signal.SIGTERM)
-                    if spec['profile'] != 'local-suite':
+                    if spec['profile'] not in ('local-suite','aiperf'):
                         self.stop_inference(unit)
                     try:process.wait(15)
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid,signal.SIGKILL)
                         process.wait()
-                if spec['profile'] != 'local-suite':
+                if spec['profile'] not in ('local-suite','aiperf'):
                     self.stop_inference(unit)
 
     @staticmethod

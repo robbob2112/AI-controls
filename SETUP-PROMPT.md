@@ -17,3 +17,13 @@ preview and queue execution before enabling the public submission control.
 ## Windows 11 Benchmark Control
 
 Set up the Windows 11 Benchmark Control page from this AI Controls checkout. Read the Windows instructions in README.md. Verify Python, NVIDIA driver visibility, `nvidia-smi` temperature readings, and the checksum of an official or reviewed local Windows CUDA llama.cpp engine. Use my installed model files, keep the server on loopback, and verify the model list and the GPU shown on the page. Save reports locally. Keep the documented temperature stop and resume thresholds unless my hardware or preferences call for different values. Report how to open and stop the page.
+
+Verify the Windows Status and Results pages. If I use Ollama, keep it on loopback and verify Model Manager can show installed and loaded models, save load settings, and unload a test model. Verify that AI Chat uses the local Ollama instance.
+
+For additional hardware history, install Libre Hardware Monitor with the signed PawnIO driver using the
+official links in README.md. Compare the CPU Package temperature in the monitor with the reading in AI
+Controls. If WMI omits the sensor or reports zero, enable **Options → Log Sensors** and start AI Controls
+with `-LhmLogDirectory` set to the folder containing the sensor CSV. Verify a fresh CPU Package sample
+in the Status history chart. Keep endpoint protections enabled.
+
+For the Windows quick installation, run the root Install-AIControls.ps1 from the clone. Open the five local pages and verify the selected GPU using the 32-token GPU test.

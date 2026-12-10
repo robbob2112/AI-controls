@@ -3,8 +3,10 @@
 import argparse
 import json
 from pathlib import Path
+import platform
 import re
 import shlex
+import socket
 import subprocess
 import tempfile
 
@@ -19,6 +21,12 @@ UNITS = {
     "curr": (1000, "A"),
     "humidity": (1000, "%"),
 }
+
+
+def host_identity():
+    name = socket.gethostname()
+    return {"id": name.casefold(), "label": name, "os": platform.system(),
+            "architecture": platform.machine()}
 
 
 def read(path):
@@ -64,6 +72,8 @@ def discover(root=Path("/sys"), names=None):
         gpus[device.name] = {
             "id": device.name,
             "model": (names or {}).get(device.name) or f"PCI {vendor}:{product}",
+            "vendor_id": vendor,
+            "device_id": product,
             "driver": driver.resolve().name if driver.is_symlink() else "",
             "vram_bytes": vram_bytes(device / "mem_info_vram_total"),
         }
@@ -113,6 +123,8 @@ def setup(path, inventory):
         }
         for key in ("gpus", "sensors")
     }
+    selection["host"] = host_identity()
+    selection["schema_version"] = 1
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, delete=False
@@ -127,29 +139,38 @@ def setup(path, inventory):
     return selection
 
 
-def status(path=CONFIG, root=Path("/sys")):
+def status(path=CONFIG, root=Path("/sys"), names=None):
     try:
         saved = json.loads(path.read_text())
     except FileNotFoundError:
-        return {"configured": False, "gpus": [], "sensors": []}
-    current = discover(root)
+        return {"schema_version": 1, "host": host_identity(), "configured": False,
+                "gpus": [], "sensors": []}
+    current = discover(root, pci_names() if names is None and root == Path("/sys") else names)
+    gpus = []
+    for identifier, current_gpu in current["gpus"].items():
+        gpu = dict(current_gpu, present=True)
+        prior = saved["gpus"].get(identifier, {})
+        # Saved names can improve the numeric fallback only for the same adapter.
+        if (gpu["model"].startswith("PCI ") and prior.get("vendor_id")
+                and prior.get("vendor_id") == gpu["vendor_id"]
+                and prior.get("device_id") == gpu["device_id"]):
+            gpu["model"] = prior.get("model", gpu["model"])
+        gpus.append(gpu)
+    gpus.extend(
+        dict(gpu, present=False)
+        for identifier, gpu in saved["gpus"].items()
+        if identifier not in current["gpus"]
+    )
     return {
+        "schema_version": 1,
+        "host": saved.get("host") or host_identity(),
         "configured": True,
-        **{
-            key: [
-                dict(
-                    item,
-                    present=identifier in current[key],
-                    **(
-                        {"value": current[key].get(identifier, {}).get("value")}
-                        if key == "sensors"
-                        else {}
-                    ),
-                )
-                for identifier, item in saved[key].items()
-            ]
-            for key in ("gpus", "sensors")
-        },
+        "gpus": gpus,
+        "sensors": [
+            dict(sensor, present=identifier in current["sensors"],
+                 value=current["sensors"].get(identifier, {}).get("value"))
+            for identifier, sensor in saved["sensors"].items()
+        ],
     }
 
 

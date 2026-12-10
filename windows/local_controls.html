@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Controls</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/controls.css">
+  <script src="/local-controls.js" defer></script>
+</head>
+<body data-page="{{PAGE}}">
+<main class="local-view">
+  <nav class="control-nav" aria-label="AI Controls">
+    <a href="/status">Server status</a><a href="/llama/model-control">Model Control</a>
+    <a href="/llama/">AI Chat</a><a href="/llama/benchmark-control">Benchmark Control</a>
+    <a href="/llama/benchmark-results">Benchmark results</a>
+  </nav>
+  <section id="status" hidden>
+    <header class="dashboard-heading">
+      <div><p class="eyebrow">DEVELOPMENT SERVER · <span id="device-host"></span></p><h1 class="host-title">Status</h1>
+        <p>Your applications, consoles, and hardware history.</p></div>
+      <div class="controls"><button id="status-smaller" type="button" aria-label="Decrease text size">A−</button>
+        <button id="status-larger" type="button" aria-label="Increase text size">A+</button>
+        <span id="health" role="status">Loading sensors…</span></div>
+    </header>
+    <p id="alien-history-mode" class="history-mode following" role="status">Loading live graph status…</p>
+    <p id="china-tripwire-status" class="history-mode" data-peer="" role="status" hidden></p>
+    <p id="china-tripwire-peer" class="history-mode" role="status" hidden></p>
+    <p id="network-egress-status" class="history-mode" role="status" hidden></p>
+    <aside id="benchmark-thermal-notice" class="benchmark-thermal-notice" role="status" hidden>
+      <strong id="benchmark-thermal-title"></strong>
+      <span id="benchmark-thermal-message"></span>
+      <a id="benchmark-thermal-report" hidden>View report</a>
+    </aside>
+    <nav class="status-shortcuts" aria-label="Applications and consoles">
+      <a href="/versions"><strong>Versions &amp; Updates</strong><span>Installed components and release checks</span></a>
+      <a href="/llama/"><strong>AI Chat</strong><span>Models and conversations ↗</span></a>
+      <a href="/llama/benchmark-results"><strong>AI benchmarks</strong><span>Benchmark history and saved reports ↗</span></a>
+      <a href="/llama/benchmark-control"><strong>Benchmark Control</strong><span>Create and manage tests</span></a>
+      <a href="/llama/model-control"><strong>Model Control</strong><span>Installed models and load settings</span></a>
+    </nav>
+    <section><h2>Local AI progress</h2><p id="local-ai-status" role="status"></p></section>
+    <section aria-label="Hardware history">
+      <div class="toolbar"><div><h2>Hardware history</h2><p>Minute samples · retained for seven days</p></div>
+        <div class="controls">
+          <label>Window <select id="history-window"><option value="0.25">Last 15 minutes</option><option value="0.5">Last 30 minutes</option>
+            <option value="1">Last hour</option><option value="6">Last 6 hours</option><option value="12">Last 12 hours</option>
+            <option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select></label>
+          <label>Ending at <input id="history-end" type="datetime-local"></label>
+          <button id="history-live" type="button">Live</button>
+          <button id="refresh-status" type="button">Refresh</button>
+          <button id="history-legends" type="button" aria-pressed="false">Hide legends</button>
+          <button id="history-reset" type="button" hidden>Reset zoom</button>
+        </div></div>
+      <p id="alien-history-range"></p>
+      <div class="history alien-history" id="alien-history-plots"></div>
+      <p class="note">Click a graph to expand or collapse it. Drag to zoom all charts. Hover for the exact readings.</p>
+      <div class="alien-sensor-history">
+        <label>Inspect a sensor <select id="history-reading"><option value="">Choose a sensor</option>
+            <option value="gpu_load_percent">GPU load · %</option><option value="gpu_watts">GPU power · W</option>
+            <option value="gpu_fan_percent">GPU fan · %</option><option value="gpu_used_bytes">GPU memory · GiB</option>
+            <option value="cpu_load">CPU usage · %</option><option value="ram_percent">Memory usage · %</option>
+            <option value="cpu_temperature">CPU temperatures · °C</option></select></label>
+        <div id="alien-selected-plot"></div>
+      </div>
+    </section>
+    <section><h2>Hardware inventory</h2><dl id="hardware"></dl></section>
+    <section><h2>Hardware sensors</h2><p id="monitor-provider"></p>
+      <div class="table"><table id="sensor-table" hidden><thead><tr><th>Device</th><th>Sensor</th><th>Reading</th></tr></thead>
+        <tbody id="monitor-sensors"></tbody></table></div>
+    </section>
+  </section>
+  <section id="results" hidden>
+    <header class="dashboard-heading"><div><p class="eyebrow">LIVE MODEL TESTING</p><h1>AI benchmarks</h1>
+      <p>Results measured on this host.</p></div></header>
+    <section id="normiebench-reports" aria-labelledby="benchmark-history-title">
+      <div class="toolbar"><div><h2 id="benchmark-history-title">Test history and software versions</h2>
+        <p id="benchmark-summary" role="status">Loading results…</p></div>
+        <label>Outcome <select id="report-filter"><option value="all">All outcomes</option>
+          <option value="complete">Completed</option><option value="failed">Failed</option><option value="stopped">Stopped</option>
+        </select></label></div>
+      <div id="reports"></div>
+    </section>
+    <details class="results-section" id="coding-results">
+      <summary>AI accuracy benchmarks</summary>
+      <p>Small subsets are screening tests.</p>
+      <div class="table"><table><thead><tr><th>Model</th><th>Backend</th><th>Benchmark</th><th>Pass@1</th><th>Examples</th></tr></thead>
+        <tbody id="coding-results-list"></tbody></table></div>
+    </details>
+    <details class="results-section" id="throughput-results">
+      <summary>One request at a time</summary>
+      <p>Generation tokens per second in saved NormieBench runs.</p><div id="throughput-bars" class="benchmarkBars"></div>
+    </details>
+    <article id="report-detail" tabindex="-1" hidden></article>
+  </section>
+  <section id="models" hidden>
+    <h1>Model Control</h1>
+    <section class="control-panel"><h2>Find models</h2>
+      <form id="catalog-search" class="actions">
+        <label>Source <select id="catalog-source"><option value="ollama">Ollama catalog</option>
+          <option value="hf">Hugging Face GGUF</option><option value="modelscope">ModelScope GGUF</option>
+          <option value="github">GitHub release GGUF</option></select></label>
+        <label>Search <input id="catalog-query" maxlength="100" placeholder="e.g. qwen* or *coder*"></label>
+        <label class="catalog-fit"><input id="catalog-fit" type="checkbox" checked> Fits GPU memory</label>
+        <button type="submit">Search</button>
+      </form>
+      <p class="muted">Use * to browse or match any text, and ? to match one character.</p>
+      <button id="catalog-back" type="button" hidden>Back to search results</button>
+      <details id="catalog-card" hidden><summary>Publisher description</summary><div id="catalog-description"></div></details>
+      <p id="catalog-status" role="status"></p><ul id="catalog-results"></ul>
+    </section>
+    <section class="control-panel"><h2>Review selected models</h2>
+      <ul id="catalog-selection"></ul><button id="catalog-install" class="primary" type="button" disabled>Download and register</button>
+      <p id="catalog-progress" role="status"></p>
+    </section>
+    <section class="control-panel"><h2>Installed models</h2><p id="model-fit-summary" class="muted"></p><ul id="installed-models"></ul>
+      <details id="split-models" hidden><summary>Supported GPU and CPU table placements</summary>
+        <div class="table"><table><thead><tr><th>Model</th><th>VRAM weights</th><th>CPU table</th><th>Runtime</th></tr></thead>
+          <tbody id="split-model-rows"></tbody></table></div>
+        <p>These entries use a separate native llama.cpp configuration.</p></details>
+      <label for="model">Model to configure</label><select id="model"></select><p id="resident" class="muted"></p>
+    </section>
+    <section class="control-panel"><h2>Model load settings</h2>
+      <form id="preset"><div class="grid">
+        <label>Context tokens<input required id="context" type="number" min="512" max="65536" step="1"></label>
+        <label>Keep alive (minutes)<input required id="keep_alive" type="number" min="0" max="120" step="1"></label>
+        <label>Generation limit<input required id="max_tokens" type="number" min="1" max="8192" step="1"></label>
+      </div><div class="actions"><button class="primary" type="submit">Save load settings</button>
+        <button id="load" type="button">Load model</button><button id="unload" type="button">Unload model</button></div></form>
+    </section>
+  </section>
+  <section id="chat" hidden class="chat-page">
+    <header><h1 id="chat-title">AI Chat</h1><div class="actions">
+      <span id="chat-sync" role="status">Connecting to local Ollama…</span>
+      <button id="chat-smaller" type="button" aria-label="Decrease text size">A−</button>
+      <button id="chat-larger" type="button" aria-label="Increase text size">A+</button>
+      <button id="chat-refresh" type="button">Refresh</button>
+      <button id="chat-global" type="button">Global preferences</button>
+    </div></header>
+    <div class="chat-layout"><aside>
+      <button id="new-conversation" type="button">+ New conversation</button>
+      <nav class="conversation-list" id="conversations" aria-label="Conversations"></nav>
+      <p class="muted">Conversations stay in this browser.</p>
+      <p><a href="/status">Server status</a> · <a href="/llama/model-control">Model Control</a> ·
+        <a href="/llama/benchmark-control">Benchmark Control</a></p>
+    </aside><div class="chat-content">
+      <div class="chat-context">
+        <label>Answer mode <select id="chat-route"><option value="manual">Manual · selected model</option>
+          <option value="auto">Auto · choose by prompt size</option><option value="quick">Quick · smallest model</option>
+          <option value="deep">Deep · largest model</option></select></label>
+        <label>Manual model <select id="chat-model"></select></label>
+        <label>GPU affinity <select id="chat-compute"><option value="auto">Auto · Ollama-managed</option>
+          <option value="cpu">CPU only</option></select></label>
+        <button id="chat-transcript" type="button">Download transcript</button>
+        <button id="chat-branch" type="button">Branch topic…</button>
+        <button id="chat-stop" type="button" disabled>Stop</button>
+        <button id="chat-delete" type="button">Delete conversation</button>
+      </div>
+      <details class="chat-advanced"><summary>Conversation access</summary>
+        <fieldset id="chat-web-access" disabled><legend>Internet &amp; websites</legend>
+          <label><input id="chat-web-enabled" type="checkbox"> Search and read public websites</label>
+          <label><input id="chat-web-restricted" type="checkbox"> Restrict internet to listed websites</label>
+          <label>Allowed websites <textarea id="chat-web-sites" rows="2" placeholder="example.com, *.example.com"></textarea></label>
+          <button id="chat-web-save" type="button">Save access</button>
+        </fieldset>
+        <p id="chat-web-status" role="status"></p>
+      </details>
+      <details class="chat-advanced"><summary>Advanced generation settings</summary><div class="grid">
+        <label>Context tokens <input id="chat-context-size" type="number" min="512" max="65536" placeholder="Model preset"></label>
+        <label>Temperature <input id="chat-temperature" type="number" min="0" max="2" step="0.05" placeholder="Model default"></label>
+        <label>Maximum reply tokens <input id="chat-reply-tokens" type="number" min="1" max="8192" placeholder="Model preset"></label>
+        <label>Seed <input id="chat-seed" type="number" min="0" max="2147483647" placeholder="Model default"></label>
+      </div><label>Conversation instructions <textarea id="chat-instructions" maxlength="4000" rows="2"></textarea></label></details>
+      <div id="history" aria-live="polite"></div>
+      <p id="chat-notice" role="status"></p>
+      <p id="attachment-label" class="muted"></p>
+      <form id="send"><input id="chat-file" type="file" accept="text/*,.json,.py,.js,.ps1,.cs,.log,image/png,image/jpeg,image/webp" hidden>
+        <button id="chat-attach" type="button">Attach file</button>
+        <textarea id="message" aria-label="Message" placeholder="Message…" required maxlength="12000"></textarea><button type="submit">Send</button></form>
+    </div></div>
+    <dialog id="chat-new-dialog" class="chat-new-dialog"><form method="dialog">
+      <h2>New conversation</h2>
+      <label>Name (optional) <input id="chat-new-name" maxlength="100" placeholder="Use the first message to name this chat"></label>
+      <label>Answer mode <select id="chat-new-route"></select></label>
+      <label>GPU affinity <select id="chat-new-compute"></select></label>
+      <label>Manual model <select id="chat-new-model"></select></label>
+      <label>Workspace <select id="chat-new-workspace"></select></label>
+      <details><summary>Create workspace…</summary>
+        <label>Workspace name <input id="chat-workspace-name" maxlength="100"></label>
+        <button id="chat-create-workspace" type="button">Add workspace</button>
+      </details>
+      <fieldset><legend>Conversation access</legend>
+        <p class="muted">Workspace and lab tools require configured services.</p>
+        <div class="chat-access">
+          <fieldset id="chat-new-web-access" disabled><legend>Internet &amp; websites</legend>
+            <label><input id="chat-new-web-enabled" type="checkbox"> Search and read public websites</label>
+            <label><input id="chat-new-web-restricted" type="checkbox"> Restrict internet to listed websites</label>
+            <label>Allowed websites <textarea id="chat-new-web-sites" rows="2" placeholder="example.com, *.example.com"></textarea></label>
+          </fieldset>
+          <fieldset disabled><legend>Workspace &amp; coding</legend>
+            <label><input type="checkbox"> Read and fetch Gitea repositories</label>
+            <label><input type="checkbox"> Edit workspace files</label>
+            <label><input type="checkbox"> Run local commands, builds and tests</label>
+            <label><input type="checkbox"> Allow automatic local commits</label>
+          </fieldset>
+          <fieldset disabled><legend>Testing &amp; deployment</legend>
+            <label><input type="checkbox"> Read local web and test pages</label>
+            <label><input type="checkbox"> Use the isolated PostgreSQL database</label>
+            <label><input type="checkbox"> Use the hardware lab VM</label>
+            <label><input type="checkbox"> Allow automatic lab deployment</label>
+            <label><input type="checkbox"> Use the Android test emulator</label>
+          </fieldset>
+          <fieldset disabled><legend>Packages &amp; dependencies</legend>
+            <label><input type="checkbox"> Download dependencies from PyPI or NuGet</label>
+          </fieldset>
+        </div>
+      </fieldset>
+      <p id="chat-new-status" role="status"></p>
+      <div class="actions"><button id="chat-create-conversation" value="create">Create</button>
+        <button value="cancel">Cancel</button></div>
+    </form></dialog>
+    <dialog id="chat-preferences"><form method="dialog"><h2>Global preferences</h2>
+      <p id="chat-preference-source" role="status"></p>
+      <label>Additional instructions for this browser <textarea id="chat-global-instructions" rows="6" maxlength="4000"></textarea></label>
+      <button id="chat-save-global" value="save">Save instructions</button><button value="cancel">Cancel</button>
+    </form></dialog>
+    <dialog id="chat-branch-dialog"><form method="dialog"><h2>Branch topic</h2>
+      <label>New conversation name <input id="chat-branch-title" maxlength="100" required></label>
+      <fieldset id="chat-branch-messages"><legend>Messages to include</legend></fieldset>
+      <button id="chat-create-branch" value="branch">Create branch</button><button value="cancel" formnovalidate>Cancel</button>
+    </form></dialog>
+  </section>
+  <p id="notice" role="status"></p>
+</main>
+</body>
+</html>

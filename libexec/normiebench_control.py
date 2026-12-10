@@ -1,6 +1,7 @@
 """HAL benchmark-control adapter. Runs the Python runner with no external network."""
 import argparse
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 from itertools import product
 import json
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 
 ROOT = Path("/opt/normiebench")
@@ -303,11 +305,13 @@ def optimization_dispatch(data, available_models, current_gpus, controller, queu
             raise
 
 
-def models(controller):
+def models(controller, inventory=None):
     from ai_model_catalog import NATIVE_PREFIX, native_models, native_weight
     presets = {NATIVE_PREFIX + item["id"]: item for item in native_models() if "id" in item}
     results = {}
-    for model in controller.installed_models():
+    if inventory is None:
+        inventory = controller.installed_models()
+    for model in inventory:
         if not model.get("benchmark"):
             continue
         name = model["name"]
@@ -333,23 +337,23 @@ def gpus():
     import hardware_inventory
     discovered = []
     vulkan = vulkan_devices()
+    vram = vulkan_memory(int(time.monotonic()) // 60)
     for gpu in hardware_inventory.status()["gpus"]:
         if not gpu.get("present"):
             continue
         address = gpu["id"]
         engine_id = ARC.get(address)
-        if engine_id:
-            pci = Path("/sys/bus/pci/devices") / address
-            if ((pci / "vendor").read_text().strip(), (pci / "device").read_text().strip()) != ("0x8086", "0xe222"):
-                engine_id = None
+        if (gpu.get("vendor_id"), gpu.get("device_id")) != ("0x8086", "0xe222"):
+            engine_id = None
         display_name = f"Intel Arc Pro B65-{engine_id[-1]}" if engine_id else gpu["model"]
         device_ids = {}
         if engine_id:
             device_ids["sycl"] = engine_id
         if address in vulkan:
             device_ids["vulkan"] = vulkan[address]
+        measured = vram.get(vulkan.get(address)) if engine_id else gpu.get("vram_bytes")
         discovered.append({**gpu, "display_name": display_name, "engine_id": engine_id,
-                           "engine_ids": device_ids})
+                           "engine_ids": device_ids, "vram_bytes": measured or gpu.get("vram_bytes")})
     return discovered
 
 
@@ -365,6 +369,30 @@ def vulkan_devices():
         return {}
     return dict((address, name) for name, address in
                 re.findall(r"^(Vulkan\d+) ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])$", output, re.MULTILINE))
+
+
+@lru_cache(maxsize=2)
+def vulkan_memory(minute):
+    try:
+        result = subprocess.run(isolated_worker() + [
+            "--setenv", "LD_LIBRARY_PATH", str(VULKAN_ENGINE.parent),
+            str(VULKAN_ENGINE), "--list-devices",
+        ], capture_output=True, text=True, check=True, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return {device: int(mib) * 1024**2 for device, mib in re.findall(
+        r"^\s*(Vulkan\d+): .*\((\d+) MiB,", result.stdout + result.stderr, re.MULTILINE)}
+
+
+def engine_builds(backend):
+    if backend == "vulkan":
+        return {"default": (VULKAN_ENGINE, (VULKAN_ENGINE.parent,), "Configured Vulkan build")}
+    choices = {"default": (ENGINE, LIBRARIES, "Configured HAL build")}
+    configured = os.environ.get("AI_CONTROLS_ALT_SYCL_ENGINE")
+    alternative = Path(configured).resolve() if configured else None
+    if alternative and alternative.is_file() and alternative != ENGINE.resolve():
+        choices["local-sycl"] = (alternative, (alternative.parent, *LIBRARIES[:2]), "Local SYCL build")
+    return choices
 
 
 def settings(data, available_models, available_gpus):
@@ -385,8 +413,11 @@ def settings(data, available_models, available_gpus):
     if not isinstance(flags, list) or len(flags) > 12 or not all(isinstance(flag, str) for flag in flags):
         raise ValueError("Enter one supported flag per line")
     count = physical_cores()
-    engine = VULKAN_ENGINE if backend == "vulkan" else ENGINE
-    libraries = (engine.parent,) if backend == "vulkan" else LIBRARIES
+    build = data.get("engine_build", "default")
+    choices = engine_builds(backend)
+    if not isinstance(build, str) or build not in choices:
+        raise ValueError("Choose a reviewed engine build for this backend")
+    engine, libraries, _ = choices[build]
     return argparse.Namespace(engine=engine, model=model, gpu=[discovered[pci] for pci in selected],
                               split=data.get("split") or None, split_mode=data.get("split_mode", "layer"),
                               threads=count, flag=flags, library_dir=libraries)
@@ -430,7 +461,7 @@ def queue_suite(data, controller):
     }.get(ids[0] if ids else "", "cpu")
     pair = uuid.uuid4().hex
     request = {key: data[key] for key in (
-        "op", "suite", "model", "backend", "gpus", "flags", "compare",
+        "op", "suite", "model", "backend", "engine_build", "gpus", "flags", "compare",
         "split", "split_mode", "tuning", "fingerprint", "sweep_id"
     ) if key in data}
     spec = {"version":1, "kind":"benchmark", "profile":"local-suite", "pair_id":pair,
@@ -500,7 +531,8 @@ def dispatch(data, controller, queue_worker=False):
     current_gpus = gpus()
     if operation == "normiebench-gpus":
         return {"gpus": current_gpus}
-    available_models = models(controller)
+    inventory = controller.installed_models()
+    available_models = models(controller, inventory)
     if operation.startswith("normiebench-optimize-"):
         return optimization_dispatch(data, available_models, current_gpus, controller, queue_worker)
     if operation == "normiebench-state":
@@ -512,10 +544,22 @@ def dispatch(data, controller, queue_worker=False):
         engine = PROFILE["engine"]
         files = sorted((path.name for path in REPORTS.glob("normiebench-*.json") if REPORT.fullmatch(path.name)),
                        reverse=True)
+        unavailable_models = {
+            model["name"]: (
+                "LittleBit uses its own CPU runner"
+                if model.get("source") == "LittleBit"
+                else "This runner needs a usable local GGUF model file"
+            )
+            for model in inventory
+            if model["name"] not in available_models
+        }
         return {"models": sorted(available_models), "gpus": current_gpus,
+                "unavailable_models": unavailable_models,
                 "model_files": {name: path.resolve().name for name, path in available_models.items()},
                 "backends": ["sycl", "cpu", *(["vulkan"] if any(
                     "vulkan" in gpu["engine_ids"] for gpu in current_gpus) else [])],
+                "engine_builds": {backend: [{"id": key, "label": info[2]} for key, info in engine_builds(backend).items()]
+                                  for backend in ("sycl", "cpu", "vulkan")},
                 "runnable_standard_suites": evalplus_local.runnable_suites() if EVALPLUS.is_file() else [],
                 "normiebench_defaults": {"threads":threads, "batch":engine["batch"],
                                          "microbatch":engine["micro_batch"], "flash":"off", "kv":"f16",

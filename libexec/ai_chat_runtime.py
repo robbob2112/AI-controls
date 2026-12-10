@@ -5,9 +5,11 @@ import ai_model_routing
 Full messages and tool output stay in SQLite. Context trimming only changes what
 is sent to the model, and the model can retrieve omitted history explicitly.
 """
-import copy, json, time, urllib.request
+import copy, json, os, time, urllib.request
+from pathlib import Path
 
 from ai_model_catalog import LITTLEBIT_MODEL, NATIVE_PREFIX, installed_models
+from ai_runner_config import runner_port
 
 
 def chat_models():
@@ -26,7 +28,7 @@ def stream_native(payload, notify, opener, timeout):
         "stream": True,
     }
     request = urllib.request.Request(
-        "http://127.0.0.1:11436/llama/v1/chat/completions",
+        f"http://127.0.0.1:{runner_port('native-llama')}/llama/v1/chat/completions",
         json.dumps(body).encode(),
         {"Content-Type": "application/json"},
     )
@@ -201,12 +203,17 @@ def stream_chat(
             m for m in messages if m.get("role") != "system"
         ]
     try:
-        with urllib.request.urlopen("http://127.0.0.1/api/benchmark-state", timeout=3) as status:
-            benchmark = json.load(status)
+        reservation = os.environ.get("AI_CONTROLS_BENCHMARK_RESERVATION")
+        if reservation:
+            benchmark = json.loads(Path(reservation).read_text(encoding="utf-8"))
+        else:
+            url = f"http://127.0.0.1:{runner_port('dashboard')}/api/benchmark-state"
+            with urllib.request.urlopen(url, timeout=3) as status:
+                benchmark = json.load(status)
     except (OSError, ValueError):
-        if affinity != "auto":
+        if reservation or affinity != "auto":
             raise ValueError(
-                "GPU affinity: HAL could not check benchmark reservations. Retry shortly."
+                "GPU affinity: AI Controls could not check benchmark reservations. Retry shortly."
             )
         benchmark = {}
     if benchmark.get("running") and benchmark.get("expires", 0) > time.time():
@@ -233,9 +240,13 @@ def stream_chat(
         raise ValueError("GPU affinity: LittleBit runs on CPU. Select Auto.")
     port = ai_model_routing.GPU_AFFINITIES[affinity]
     if port:
+        pinned_gpu = ai_model_routing.gpu_affinity_choice(affinity)
+        if not pinned_gpu["available"]:
+            raise ValueError("GPU affinity: " + pinned_gpu["reason"])
         payload["options"] = dict(payload.get("options", {}), num_gpu=999)
         payload["keep_alive"] = "60s"
-    base = "http://127.0.0.1:11450" if littlebit else f"http://127.0.0.1:{port or 11434}"
+    selected_port = runner_port("littlebit") if littlebit else port or runner_port("ollama")
+    base = f"http://127.0.0.1:{selected_port}"
     request = urllib.request.Request(
         base + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"}
     )
@@ -294,7 +305,7 @@ def stream_chat(
         ):
             raise ValueError(
                 "GPU affinity: HAL could not verify the model on "
-                + ai_model_routing.GPU_LABELS[affinity]
+                + pinned_gpu["label"]
                 + "."
             )
     return {k: v for k, v in message.items() if v or k in ("role", "content")}

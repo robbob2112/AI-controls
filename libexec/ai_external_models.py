@@ -180,6 +180,7 @@ def lookup(source, term, family, purpose):
             "label": model["label"],
             "url": model["url"],
             "specs": f"{model['size']/2**30:.2f} GiB GGUF",
+            "bytes": model["size"],
             "purpose": purpose(model["label"]),
             "source_file": {"source": source, "family": family},
         }
@@ -196,7 +197,7 @@ def card(source, family):
     return "\n\n".join(x.get("body") or "" for x in releases)[:16000]
 
 
-def install(source, family, alias, store, ollama_open, progress):
+def install(source, family, alias, store, ollama_open, progress, *, port=11449):
     asset = selected_file(source, family, alias)
     if shutil.disk_usage(store).free < asset["size"] * 2 + 1_000_000_000:
         raise RuntimeError("Insufficient disk space to stage and import this model")
@@ -228,7 +229,7 @@ def install(source, family, alias, store, ollama_open, progress):
         staged.seek(0)
         progress("registering", count, expected)
         upload = urllib.request.Request(
-            "http://127.0.0.1:11449/api/blobs/sha256:" + digest,
+            f"http://127.0.0.1:{port}/api/blobs/sha256:" + digest,
             data=staged,
             headers={"Content-Length": str(count), "Content-Type": "application/octet-stream"},
             method="POST",
@@ -236,7 +237,7 @@ def install(source, family, alias, store, ollama_open, progress):
         with urllib.request.urlopen(upload, timeout=180):
             pass
     with ollama_open(
-        11449,
+        port,
         "/api/create",
         {"model": alias, "files": {asset["label"]: "sha256:" + digest}, "stream": False},
         timeout=180,

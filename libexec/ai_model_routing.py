@@ -1,10 +1,12 @@
 """Local per-message routing. Fast replies never execute tools or spend API money."""
 
-import json, re, time, uuid
+import json, os, re, time, uuid
+from ai_model_catalog import request
+from ai_runner_config import runner_gpus, runner_port
 
-QUICK = "cogito:3b"
-CODING = "qwen3-coder:30b"
-DEEP = "qwen3.6:35b"
+QUICK = os.environ.get("AI_CONTROLS_MODEL_QUICK", "cogito:3b")
+CODING = os.environ.get("AI_CONTROLS_MODEL_CODING", "qwen3-coder:30b")
+DEEP = os.environ.get("AI_CONTROLS_MODEL_DEEP", "qwen3.6:35b")
 MODES = ("auto", "quick", "deep", "manual")
 PLAIN_ENGLISH = (
     "Explain meaning and practical impact first in plain English. "
@@ -14,8 +16,46 @@ PLAIN_ENGLISH = (
     "A timeout does not prove a commit failed: verify repository HEAD, remote HEAD and pending approvals before another commit."
 )
 
-GPU_AFFINITIES = {"auto": None, "b65": 11444, "r9700": 11446}
-GPU_LABELS = {"b65": "Intel Arc Pro B65", "r9700": "Radeon AI PRO R9700"}
+# Preserve saved affinity IDs while resolving their current hardware by PCI slot.
+GPU_RUNNERS = {"b65": "gpu-chat-primary", "r9700": "gpu-chat-secondary"}
+GPU_AFFINITIES = {"auto": None, **{
+    key: port for key, runner in GPU_RUNNERS.items() if (port := runner_port(runner)) is not None
+}}
+
+
+def gpu_affinity_choices():
+    choices = [{"id": "auto", "label": "Auto", "available": True}]
+    if len(GPU_AFFINITIES) == 1:
+        return choices
+    try:
+        inventory = request(runner_port("dashboard"), "/api/hardware-inventory")
+        devices = {item["id"]: item for item in inventory.get("gpus", [])}
+        hardware_available = inventory.get("configured", False)
+    except (OSError, ValueError, KeyError):
+        devices = {}
+        hardware_available = False
+    slots = runner_gpus()
+    for choice, runner in GPU_RUNNERS.items():
+        if choice not in GPU_AFFINITIES:
+            continue
+        address = slots[runner]
+        gpu = devices.get(address, {})
+        available = bool(gpu.get("present"))
+        label = gpu.get("model") or "GPU at " + address
+        if (gpu.get("vendor_id"), gpu.get("device_id")) == ("0x8086", "0xe222"):
+            label = "Intel Arc Pro B65"
+        reason = None
+        if not hardware_available:
+            reason = "Hardware inventory unavailable"
+        elif not available:
+            reason = "GPU absent from this slot"
+        choices.append({"id": choice, "label": label + " · " + address, "gpu": address,
+                        "available": available, "reason": reason})
+    return choices
+
+
+def gpu_affinity_choice(key):
+    return next(choice for choice in gpu_affinity_choices() if choice["id"] == key)
 
 
 def affinity(c, chat):

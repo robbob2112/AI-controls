@@ -17,6 +17,7 @@ sessions use the same HAL account; browser cookies never partition history.
 """
 import datetime
 import json
+import os
 import pathlib
 import re
 import socket
@@ -30,6 +31,7 @@ from contextlib import closing
 import ai_chat_control
 import ai_attachments
 import ai_steering
+import ai_studio_client
 import ai_lab_proxy
 import ai_permissions
 import ai_workspace_actions
@@ -37,7 +39,10 @@ import ai_workspace_actions
 CURRENT_PERMISSIONS = dict(ai_permissions.LEGACY)
 TURN_ID = ""
 
-DB = "/var/lib/hal-gateway/shared.sqlite"
+DB = os.environ.get("AI_CONTROLS_CHAT_DB", "/var/lib/hal-gateway/shared.sqlite")
+SHARED_PAGE = pathlib.Path(os.environ.get("AI_CONTROLS_CHAT_PAGE", "/usr/local/share/ai-shared.html"))
+PVP_ENABLED = os.environ.get("AI_CONTROLS_CHAT_PVP", "enabled") == "enabled"
+WORKSPACE_ENABLED = os.environ.get("AI_CONTROLS_CHAT_WORKSPACE", "enabled") == "enabled"
 LOG = "native-103c5fea-ea96-5c71-b6c6-cc526d64e4b5"
 VERSION = "20261120-lab-deployment1"
 WAKE = threading.Event()
@@ -122,25 +127,20 @@ def send(h, value, typ="application/json", code=200):
 
 
 def studio(name, args=None, workspace="", human=False, permissions=None):
-    with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(600)
-        connection.connect("/run/hal-studio/worker.sock")
-        connection.sendall(
-            json.dumps(
-                dict(
-                    name=name,
-                    args=args or {},
-                    workspace=workspace,
-                    human=human,
-                    turn_id=TURN_ID,
-                    permissions=CURRENT_PERMISSIONS if permissions is None else permissions,
-                )
-            ).encode()
-            + b"\n"
-        )
-        result = json.loads(connection.makefile().readline(2000000))
+    if not PVP_ENABLED and (workspace == "pvp-demo" or name == "deploy_test_workspace"):
+        raise ValueError("This workspace action is unavailable on this host.")
+    if not WORKSPACE_ENABLED:
+        if name in ("list_workspaces", "list_repositories"):
+            return []
+        raise ValueError("No workspace worker is configured on this host.")
+    result = ai_studio_client.request({
+        "name": name, "args": args or {}, "workspace": workspace, "human": human,
+        "turn_id": TURN_ID, "permissions": CURRENT_PERMISSIONS if permissions is None else permissions,
+    })
     if result["status"]:
         raise ValueError(result.get("error", "Workspace tool failed"))
+    if name == "list_workspaces" and not PVP_ENABLED:
+        return [item for item in result["result"] if item["id"] != "pvp-demo"]
     return result["result"]
 
 
@@ -266,7 +266,15 @@ def tool_schemas(coding):
             ),
         ]
     entries += ai_android.SCHEMAS + ai_preferences.SCHEMAS
-    entries = [entry for entry in entries if ai_permissions.allowed(entry[0], CURRENT_PERMISSIONS)]
+    entries = [
+        entry for entry in entries
+        if (PVP_ENABLED or entry[0] != "deploy_test_workspace")
+        and (WORKSPACE_ENABLED or entry[0] in {
+            "search_web", "fetch_public_page", "add_global_preference",
+            "list_global_preferences", "remove_global_preference",
+        })
+        and ai_permissions.allowed(entry[0], CURRENT_PERMISSIONS)
+    ]
     return [
         dict(
             type="function",
@@ -453,7 +461,7 @@ def api(h):
     if path.path in ("/llama", "/llama/", "/llama/index.html"):
         send(
             h,
-            pathlib.Path("/usr/local/share/ai-shared.html").read_text(),
+            SHARED_PAGE.read_text(encoding="utf-8"),
             "text/html; charset=utf-8",
         )
         return True
@@ -494,7 +502,8 @@ for(const client of await self.clients.matchAll({type:'window'})) client.navigat
         return True
     if path.path == "/llama/chat-models" and h.command == "GET":
         try:
-            send(h, {"models": ai_chat_runtime.chat_models()})
+            send(h, {"models": ai_chat_runtime.chat_models(),
+                     "gpu_affinities": ai_model_routing.gpu_affinity_choices()})
         except (OSError, ValueError):
             send(h, {"error": "Chat models unavailable"}, code=503)
         return True
@@ -1513,7 +1522,7 @@ def reply(c, chat):
         messages.extend(deferred)
 
 
-def worker():
+def worker(priority=None):
     while True:
         WAKE.wait(2)
         WAKE.clear()
@@ -1529,9 +1538,8 @@ def worker():
                 chat = c.execute("SELECT * FROM chats WHERE id=?", (turn["chat"],)).fetchone()
                 c.commit()
                 try:
-                    import __main__
-
-                    __main__.interactive_priority()
+                    if priority is not None:
+                        priority()
                     ai_chat_control.run_turn(c, turn["id"], add)
                 except Exception as error:
                     add(c, turn["chat"], "error", str(error))
@@ -1545,5 +1553,9 @@ def worker():
             print("HAL conversation worker:", type(error).__name__, str(error), flush=True)
 
 
-def start_worker():
-    threading.Thread(target=worker, name="hal-conversation-worker", daemon=True).start()
+def start_worker(priority=None):
+    if priority is None:
+        import __main__
+
+        priority = getattr(__main__, "interactive_priority", None)
+    threading.Thread(target=worker, args=(priority,), name="hal-conversation-worker", daemon=True).start()

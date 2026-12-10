@@ -456,6 +456,36 @@ canvas {
   overflow-wrap: anywhere;
 }
 
+.history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.history > .hardware-chart {
+  min-width: 0;
+  margin: 0;
+}
+.history > .hardware-chart canvas {
+  height: 235px;
+}
+.history > .hardware-chart:has(.fanLayout),
+.history > .note {
+  grid-column: 1 / -1;
+}
+.history .fanLayout canvas {
+  height: 330px;
+}
+@media (min-width: 820px) {
+  .history {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1220px) {
+  .history {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .storage-alert {
   padding: 16px 20px;
   margin-bottom: 20px;

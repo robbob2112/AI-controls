@@ -1,0 +1,12 @@
+:root { color-scheme: dark; background: #11181b; color: #e7f0f1; font: 16px system-ui, sans-serif; }
+main { max-width: 90rem; margin: 2rem auto; padding-inline: 1rem; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+a { color: #a2ead6; }
+select, button { color: inherit; background: #1a272c; border: 1px solid #577075; border-radius: 4px; padding: .5rem .65rem; }
+select { margin: 0 0 1rem .5rem; }
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; vertical-align: top; padding: .8rem .65rem; border-bottom: 1px solid #324349; }
+thead th { background: #192529; }
+td, th[scope="row"] { max-width: 26rem; overflow-wrap: anywhere; }
+small { display: block; margin-top: .25rem; color: #acc0c2; font-weight: normal; }

@@ -1896,10 +1896,29 @@ function searchSourceLink(url,title){
         choose(new URLSearchParams(location.search).get("chat") || ""),
       );
       let modelSignature = "";
+      let affinitySignature = "";
+      function updateGpuAffinities(choices) {
+        const signature = JSON.stringify(choices);
+        if (signature === affinitySignature) return;
+        for (const id of ["newGpu", "activeGpu"]) {
+          const select = $(id);
+          const previous = select.value;
+          select.replaceChildren(...choices.map((choice) => {
+            const option = new Option(
+              choice.available ? choice.label : choice.label + " · " + choice.reason, choice.id
+            );
+            option.disabled = !choice.available;
+            return option;
+          }));
+          if (choices.some(({ id }) => id === previous)) select.value = previous;
+        }
+        affinitySignature = signature;
+      }
       async function loadModels() {
         const response = await fetch("/llama/chat-models", { cache: "no-store" });
         if (!response.ok) throw Error("Could not load installed models");
-        const { models } = await response.json();
+        const { models, gpu_affinities = [] } = await response.json();
+        if (gpu_affinities.length) updateGpuAffinities(gpu_affinities);
         if (!models.length) throw Error("No local chat models available");
         const signature = JSON.stringify(models.map(({ name, label }) => [name, label]));
         if (signature === modelSignature) return;
@@ -1924,10 +1943,12 @@ function searchSourceLink(url,title){
       async function start() {
         // Retire browser-only PWA navigation caches without erasing local conversations.
         if ("serviceWorker" in navigator) {
-          for (const registration of await navigator.serviceWorker.getRegistrations()) {
-            if (new URL(registration.scope).pathname.startsWith("/llama"))
-              await registration.unregister();
-          }
+          navigator.serviceWorker.getRegistrations().then((registrations) => {
+            for (const registration of registrations) {
+              if (new URL(registration.scope).pathname.startsWith("/llama"))
+                registration.unregister().catch(() => {});
+            }
+          }).catch(() => {});
         }
         await refresh(true);
         try {
@@ -1977,6 +1998,15 @@ function searchSourceLink(url,title){
         android: false,
       };
       let workspaceTarget = "new";
+      const workspaceToolsAvailable = document.documentElement.dataset.workspaceTools !== "unavailable";
+      const workspacePermissions = new Set([
+        "gitea", "edit", "worker", "auto_commit", "local_web", "test_db",
+        "deploy", "lab", "auto_lab_deploy", "android", "dependencies"
+      ]);
+      if (!workspaceToolsAvailable) {
+        $("createWorkspaceOpen").disabled = true;
+        $("createWorkspaceOpen").title = "No workspace worker is configured on this host.";
+      }
       function makeAccessPanel(id, permissions) {
         const panel = $(id);
         panel.replaceChildren();
@@ -1996,11 +2026,18 @@ function searchSourceLink(url,title){
           group.className = "access-group";
           group.append(legend);
           for (const key of keys) {
+            if (key === "deploy" && document.documentElement.dataset.pvp === "disabled") continue;
             const label = document.createElement("label"),
               box = document.createElement("input");
             box.type = "checkbox";
             box.dataset.permission = key;
-            box.checked = Boolean(permissions[key]);
+            const unavailable = !workspaceToolsAvailable && workspacePermissions.has(key);
+            box.checked = !unavailable && Boolean(permissions[key]);
+            if (unavailable) {
+              box.dataset.unavailable = "true";
+              box.disabled = true;
+              label.title = "No workspace worker is configured on this host.";
+            }
             label.append(box, document.createTextNode(accessLabels[key]));
             group.append(label);
           }
@@ -2044,7 +2081,7 @@ function searchSourceLink(url,title){
           $("activePermissions").dataset.snapshot = snapshot;
         }
         for (const box of $("activePermissions").querySelectorAll("input,textarea"))
-          box.disabled = busy || active || !chat;
+          box.disabled = busy || active || !chat || box.dataset.unavailable === "true";
         $("saveAccess").disabled = busy || active || !chat;
       }
       makeAccessPanel("createPermissions", defaultAccess);

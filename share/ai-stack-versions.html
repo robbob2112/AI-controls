@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Versions &amp; Updates</title>
+<link rel="stylesheet" href="/ai-stack-versions.css">
+<script defer src="/ai-stack-versions.js"></script>
+<main>
+  <header>
+    <h1>Versions &amp; Updates</h1>
+    <a href="/status">Server status</a>
+  </header>
+  <p id="release-status" role="status">Loading the AI stack…</p>
+  <label for="component-layer">Component type</label>
+  <select id="component-layer"><option value="">All components</option></select>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th scope="col">Component</th><th scope="col">Installed</th>
+        <th scope="col">Available</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody id="component-rows"></tbody>
+    </table>
+  </div>
+</main>
+</html>

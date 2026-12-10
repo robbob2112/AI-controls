@@ -6,7 +6,9 @@ from pathlib import Path
 import ai_bench_tuning as tuning
 from ai_remote_models import lookup, model_card, model_purpose, variant_description
 import ai_external_models as external_sources
+from ai_catalog_fit import catalog_query, filter_models
 from ai_model_catalog import LITTLEBIT_MODEL as LITTLEBIT, NATIVE_PREFIX, installed_models, native_models
+from ai_runner_config import runner_port
 spec=importlib.util.spec_from_file_location('worker','/usr/local/libexec/ai-benchmark-queue.py')
 worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
 Q=worker.Queue()
@@ -131,6 +133,15 @@ def create(data):
 
 
 def build_entries(data,gpu,placement):
+    if data.get('suite') == 'aiperf':
+        model = data.get('model')
+        if model not in {item['name'] for item in installed_models()}:
+            raise ValueError('Select an installed Ollama model')
+        job = {'version': 1, 'kind': 'benchmark', 'profile': 'aiperf',
+               'model': model, 'gpu': 'server', 'timeout_seconds': 600,
+               'label': 'AIPerf streaming chat'}
+        worker.validate(job)
+        return [(Q.pending / ('new-aiperf-' + uuid.uuid4().hex + '.json'), job)]
     backend,suite=data.get('backend'),data.get('suite')
     profile=PROFILE_MAP.get((gpu,backend,suite))
     if profile is None:raise ValueError('This GPU, backend and suite combination is unsupported')
@@ -342,7 +353,7 @@ def delete_models(data):
         with worker.schedule_lock(Q.root):
             if running() or worker.legacy_active():
                 raise ValueError('Wait for the active benchmark to finish before deleting models')
-            installed={model['name'] for model in get(11434,'/api/tags')['models']}
+            installed={model['name'] for model in get(runner_port('ollama'),'/api/tags')['models']}
             queued={job.get('model') for _,job in jobs()}
             native_config=Path('/etc/hal-llama/models.ini').read_text()
             native_blobs=set(re.findall(r'\bsha256-[0-9a-f]{64}\b',native_config))
@@ -358,7 +369,7 @@ def delete_models(data):
                     manifest=json.loads(model_manifest(name).read_bytes())
                     blobs={item['digest'].replace('sha256:','sha256-') for item in manifest['layers']}
                     if blobs & native_blobs:raise ValueError('A native llama.cpp preset references these weights')
-                    with local(11434,'/api/delete',{'model':name},timeout=10,method='DELETE'):pass
+                    with local(runner_port('ollama'),'/api/delete',{'model':name},timeout=10,method='DELETE'):pass
                     outcomes.append({'model':name,'status':'deleted'})
                 except (OSError,ValueError,KeyError,subprocess.SubprocessError) as error:
                     outcomes.append({'model':name,'status':'failed','error':str(error)[:300]})
@@ -380,19 +391,29 @@ def dispatch(data):
     if operation=='reorder':return reorder(data)
     if operation=='terminate':return terminate(data)
     if operation=='model-delete':return delete_models(data)
-    if operation in ('model-card','model-search') and data.get('source') in external_sources.SOURCES:
-        source=data['source']
-        family=data.get('family','')
-        term=data.get('query','')
-        if not isinstance(family,str) or not isinstance(term,str) or len(term)>100:
+    if operation in ('model-card', 'model-search'):
+        source, family = data.get('source'), data.get('family', '')
+        if not isinstance(source, str) or not isinstance(family, str) or len(family) > 200:
             raise ValueError('Invalid catalog search')
-        if operation=='model-card':return {'description':external_sources.card(source,family)}
-        matches=external_sources.lookup(source,term,family,model_purpose)
-        for item in matches:
-            if not item.get('family'):item['description']=variant_description(item['label'])
-        return {'matches':matches}
-    if operation=='model-card':return {'description':model_card(data)}
-    if operation=='model-search':return {'matches':lookup(data)}
+        if operation == 'model-card':
+            return {'description': external_sources.card(source, family) if source in external_sources.SOURCES else model_card(data)}
+        term, pattern = catalog_query(data.get('query', ''))
+        fit_only = data.get('fit_only', True)
+        if type(fit_only) is not bool:
+            raise ValueError('Choose whether to filter by GPU memory')
+        if source in external_sources.SOURCES:
+            matches = external_sources.lookup(source, term, family, model_purpose)
+            for item in matches:
+                if not item.get('family'):
+                    item['description'] = variant_description(item['label'])
+        else:
+            matches = lookup({**data, 'query': term})
+        if family:
+            import normiebench_control
+            devices = normiebench_control.gpus()
+        else:
+            devices = []
+        return filter_models(matches, None if family else pattern, fit_only, devices)
     if operation=='pull':
         names=data.get('models',[data.get('model')])
         if (not isinstance(names,list) or not 1<=len(names)<=12 or
@@ -413,14 +434,26 @@ def dispatch(data):
     if operation!='state':raise ValueError('Unknown operation')
     models=[dict(model,purpose=model_purpose(model["name"])) for model in installed_models()]
     loaded=[]
-    for port,label in ((11434,'Ollama Auto'),(11444,'B65-0 chat'),(11446,'Pinned chat 11446'),(11445,'Dual GPU benchmark'),(11453,'B65-0 benchmark'),(11454,'B65-1 benchmark')):
+    runners = (
+        ('ollama', 'Ollama Auto'),
+        ('gpu-chat-primary', 'B65-0 chat'),
+        ('gpu-chat-secondary', 'Pinned chat'),
+        ('dual-benchmark', 'Dual GPU benchmark'),
+        ('gpu-benchmark-primary', 'B65-0 benchmark'),
+        ('gpu-benchmark-secondary', 'B65-1 benchmark'),
+    )
+    for runner,label in runners:
+        port=runner_port(runner)
+        if port is None:
+            continue
         try:
             for model in get(port,'/api/ps').get('models',[]):
                 loaded.append({'name':model['name'],'backend':label,'vram':model.get('size_vram')})
         except (OSError,ValueError):pass
     try:
-        cpu=get(11450,'/health')
-        if cpu.get('loaded'):loaded.append({'name':LITTLEBIT,'backend':'LittleBit CPU'})
+        port=runner_port('littlebit')
+        if port is not None and get(port,'/health').get('loaded'):
+            loaded.append({'name':LITTLEBIT,'backend':'LittleBit CPU'})
     except (OSError,ValueError):pass
     for item in native_models():
         if item.get('status', {}).get('value') == 'loaded':

@@ -2,9 +2,9 @@
 
 import json
 import ai_chat_runtime
+import ai_studio_client
 import os
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -79,36 +79,38 @@ def stop_chat(connection, chat):
 
 def cancel_tools(turn):
     try:
-        with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(3)
-            client.connect("/run/hal-studio/worker.sock")
-            client.sendall(
-                json.dumps({"name": "cancel_turn", "args": {"turn_id": turn}}).encode() + b"\n"
-            )
-            client.recv(4096)
-    except OSError as error:
+        ai_studio_client.request({"name": "cancel_turn", "args": {"turn_id": turn}}, timeout=3)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print("Tool cancellation:", error, flush=True)
 
 
 def run_turn(connection, turn, add, command=None):
     """Separate process allows Stop to close a blocked model HTTP request too."""
-    command = command or [sys.executable, "/usr/local/libexec/ai-chat-turn.py", turn]
+    script = os.environ.get("AI_CONTROLS_CHAT_TURN", "/usr/local/libexec/ai-chat-turn.py")
+    command = command or [sys.executable, script, turn]
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(
-            command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True
+            command, stdout=output, stderr=subprocess.STDOUT, start_new_session=os.name != "nt"
         )
         cancelled = False
         while True:
             row = connection.execute("SELECT state FROM turns WHERE id=?", (turn,)).fetchone()
             if not row or row["state"] in ("stopping", "cancelled"):
                 cancelled = True
-                cancel_tools(turn)
+                if os.name != "nt" or os.environ.get("AI_CONTROLS_STUDIO_WSL"):
+                    cancel_tools(turn)
                 if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGTERM)
+                    if os.name == "nt":
+                        process.terminate()
+                    else:
+                        os.killpg(process.pid, signal.SIGTERM)
                     try:
                         process.wait(timeout=2)
                     except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
+                        if os.name == "nt":
+                            process.kill()
+                        else:
+                            os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
                 break
             if process.poll() is not None:

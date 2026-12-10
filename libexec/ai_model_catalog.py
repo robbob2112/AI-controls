@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import urllib.request
 from functools import lru_cache
+from ai_runner_config import runner_port
 
 LITTLEBIT_MODEL = "littlebit-qwen3:8b-0.55bpw"
 LITTLEBIT_DIGEST = "5b087e4c79c23697355014fdd00b083c91d0c731ddd80a16d6affbe156f17179"
@@ -23,12 +24,17 @@ def request(port, path, body=None):
 
 @lru_cache(maxsize=128)
 def ollama_completion(name, digest):
-    return "completion" in request(11434, "/api/show", {"model": name}).get("capabilities", [])
+    return "completion" in request(runner_port("ollama"), "/api/show", {"model": name}).get(
+        "capabilities", []
+    )
 
 
 def native_models():
+    port = runner_port("native-llama")
+    if port is None:
+        return []
     try:
-        return request(11436, "/llama/models").get("data", [])
+        return request(port, "/llama/models").get("data", [])
     except (OSError, ValueError):
         return []
 
@@ -63,7 +69,7 @@ def native_weight(preset):
 def installed_models():
     models = []
     try:
-        tags = request(11434, "/api/tags").get("models", [])
+        tags = request(runner_port("ollama"), "/api/tags").get("models", [])
     except (OSError, ValueError):
         tags = []
     for tag in tags:
@@ -89,7 +95,8 @@ def installed_models():
                 }
             )
     try:
-        if request(11450, "/health").get("model") == LITTLEBIT_MODEL:
+        port = runner_port("littlebit")
+        if port is not None and request(port, "/health").get("model") == LITTLEBIT_MODEL:
             models.append(
                 {
                     "name": LITTLEBIT_MODEL,

@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.extend((str(Path(__file__).resolve().parent.parent / "libexec"), "/usr/local/libexec"))
 from ai_branding import render as render_ai_name
 import storage_health
+import cn_tripwire_status
 import chart_catalog
 import case_controls
 
@@ -169,6 +170,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if url.path == "/api/storage-health":
             storage_health.get(self)
+            return
+        if url.path == "/api/cn-tripwire":
+            origin = self.headers.get("Origin")
+            allowed = os.environ.get("AI_CONTROLS_TRIPWIRE_ORIGINS", "").split(",")
+            cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if origin and origin in allowed else None
+            self.send_json(200, cn_tripwire_status.snapshot(), headers=cors)
             return
         if url.path == "/api/case-fans":
             case_controls.get(self)
@@ -1100,11 +1107,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_json(self, status, payload):
+    def send_json(self, status, payload, *, headers=None):
         body = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
