@@ -251,6 +251,13 @@ el('create').onsubmit=event=>{
 };
 el('pull').onsubmit=event=>{event.preventDefault();mutate({op:'pull',model:el('pullName').value.trim()})};
 function fillBenchmark(job,label){
+ if (job.profile === 'aiperf') {
+   el('suite').value = 'aiperf';
+   el('model').value = job.model;
+   configure();
+   message(label + ' settings loaded. Review and choose Queue AIPerf test.');
+   return;
+ }
  const profiles={
   'radeon-vulkan':['r9700','vulkan','hourly'],
   'b65-vulkan-hours':[job.gpu,'vulkan','hourly'],

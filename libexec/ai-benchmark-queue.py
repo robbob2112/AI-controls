@@ -106,7 +106,7 @@ def validate(spec):
         if 'fan_percent' in spec:common.add('fan_percent')
         profile=spec.get('profile')
         if profile == 'aiperf':
-            if (set(spec) - {'version','kind','profile','label','model','gpu','timeout_seconds'}
+            if (set(spec) - {'version','kind','profile','label','model','gpu','timeout_seconds','pair_id'}
                     or spec.get('gpu') != 'server' or spec.get('timeout_seconds') != 600
                     or spec.get('model') not in {'qwen4:35b-a3b','qwen2.5:7b-instruct-q4_K_M'}):
                 raise ValueError('Select a supported AIPerf model and endpoint preset')
