@@ -91,7 +91,9 @@ async function refresh() {
     document.title = `${state.host} · Benchmark Control`;
     const temperature = state.gpu.temperature == null ? "Temperature sensor unavailable" : `${state.gpu.temperature} °C`;
     const build = updateBuilds();
-    by("gpu-summary").textContent = `${state.host} · ${build.device} · ${temperature}`;
+    const gpuName = state.engines[by("backend").value].gpu;
+    by("gpu-summary").textContent = [state.host, gpuName, gpuName !== build.device && build.device, temperature]
+      .filter(Boolean).join(" · ");
     by("optimize-all").hidden = Object.keys(state.engines).length < 2;
     renderQueue(state);
     if (!state.models.length) status.textContent = "No compatible installed models found.";
@@ -212,6 +214,7 @@ function preview(optimize, chosenSettings, all = false) {
   const description = [
     `${model.selectedOptions[0].textContent} · ${all ? "Default build for each backend, one at a time"
       : `${build.device} · ${backend.toUpperCase()} · ${build.label}`}`,
+    `GPU: ${selectedState.engines[backend].gpu}`,
     ...(coding ? [`${coding.name} ${coding.version}: ${Math.min(codingSettings.limit || coding.tasks, coding.tasks)} of ${coding.tasks} cases.`,
       ...(suite === "timed" ? [`Repeats cases for ${codingSettings.duration} seconds once the model is ready.`] : []),
       "Generates answers with the local model and grades them in the offline container."]
@@ -281,7 +284,13 @@ async function reviewReplay(name) {
   for (const [key, value] of Object.entries(prior)) if (value !== undefined) by(key).value = value;
   if (!by("manual").checkValidity()) { status.textContent = "Review unsupported settings before replay."; return; }
   preview(report.local_job?.optimize === true, settings());
-  status.textContent = `Reviewing ${name}.${original && !build ? " The original build is unavailable; using the default." : ""}`;
+  const savedGpu = report.local_job?.gpu_name;
+  const currentGpu = selectedState.engines[report.backend].gpu;
+  status.textContent = [
+    `Reviewing ${name}.`,
+    original && !build && "The original build is unavailable; using the default.",
+    savedGpu && savedGpu !== currentGpu && `The saved run used ${savedGpu}. This plan uses ${currentGpu}.`,
+  ].filter(Boolean).join(" ");
 }
 let manualReady = false;
 function loadPreset(useReference = false) {

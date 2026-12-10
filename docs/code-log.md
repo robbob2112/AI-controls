@@ -8,6 +8,7 @@
 - Keep benchmark plan previews available when temperature monitoring is unavailable. Explain how to configure the sensor and reject queue submission until the selected GPU reports a valid temperature.
 - Record the configured adapter name on new queued jobs and local reports. If the configured GPU changes before a recorded job runs, fail that job with a clear result instead of using the replacement GPU.
 - Reject saving model defaults from an optimization report recorded for a different named GPU. Keep saving available for older reports without an adapter name.
+- Show the configured GPU name in benchmark plans and identify a GPU change when reviewing a saved run.
 
 ## 2026-12-07 — Alien benchmark results
 
