@@ -110,7 +110,9 @@ def validate(spec):
             minimum = {'request_count': 1, 'concurrency': 1, 'warmup': 0, 'max_tokens': 1}
             if not isinstance(settings, dict) or any(
                     key not in minimum or type(value) is not int or value < minimum[key]
-                    for key, value in settings.items() if key != "streaming") or (
+                    for key, value in settings.items() if key not in ("streaming","workload","tokenizer")) or (
+                    settings.get("workload","fixed") not in ("fixed","synthetic") or
+                    settings.get("tokenizer","auto") not in ("auto","granite4")) or (
                     "streaming" in settings and type(settings["streaming"]) is not bool):
                 raise ValueError('Invalid AIPerf request settings')
             seconds = spec.get('measurement_seconds', 0)

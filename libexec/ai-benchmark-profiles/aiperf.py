@@ -24,18 +24,20 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
     legacy = "streaming" not in (settings or {})
     settings = {"concurrency":1, "warmup":1 if legacy else 0,
                 **({"max_tokens":64} if legacy else {}), **(settings or {})}
-    tokenizer = ROOT / "tokenizers" / TOKENIZERS.get(model, "qwen2.5")
+    tokenizer_name = TOKENIZERS.get(model, "qwen2.5") if settings.get("tokenizer","auto") == "auto" else "granite4"
+    tokenizer = ROOT / "tokenizers" / tokenizer_name
     with tempfile.TemporaryDirectory(prefix="aiperf-") as scratch:
         folder = Path(scratch)
         user = pwd.getpwnam("nobody")
         os.chown(folder, user.pw_uid, user.pw_gid)
-        (folder / "prompt.jsonl").write_text(json.dumps({"text": PROMPT}) + "\n")
         args = [str(ROOT / "bin/aiperf"), "profile", "--model", model,
                 "--url", url, "--endpoint-type", "chat",
-                "--use-server-token-count", "--tokenizer", str(tokenizer),
-                "--input-file", "prompt.jsonl", "--custom-dataset-type", "single_turn",
+                "--tokenizer", str(tokenizer),
                 "--concurrency", str(settings["concurrency"]),
                 "--artifact-dir", "profile", "--ui", "none"]
+        if settings.get("workload","fixed") == "fixed":
+            (folder / "prompt.jsonl").write_text(json.dumps({"text": PROMPT}) + "\n")
+            args.extend(["--input-file","prompt.jsonl","--custom-dataset-type","single_turn","--use-server-token-count"])
         if settings.get("streaming", True):
             args.append("--streaming")
         if "max_tokens" in settings:
@@ -50,6 +52,7 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
         count = settings.get("request_count", 3 if legacy and not seconds else None)
         if count is not None:
             args.extend(["--request-count", str(count)])
+        (evidence / "aiperf-command.json").write_text(json.dumps(args, indent=2))
         subprocess.run(args, cwd=folder, user=user.pw_uid, group=user.pw_gid,
                        extra_groups=[], env={"HOME": scratch, "PATH": "/usr/bin:/bin",
                                              "HF_HUB_OFFLINE": "1"}, check=True)

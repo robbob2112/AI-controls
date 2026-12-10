@@ -646,9 +646,17 @@ function requestControls(active) {
     const quick=document.createElement("button"); quick.type="button"; quick.id="aiperf-short";
     quick.textContent="Use 1 request and 10 seconds";
     quick.onclick=()=>{by("measurementRequests").value="1"; by("duration").value="10"; configureDuration("aiperf");};
+    for (const [key,title,options,help] of [
+      ["workload","Input workload",[["synthetic","AIPerf generated inputs"],["fixed","HAL fixed prompt"]],"Generated inputs reproduce the upstream workload. The fixed prompt reuses HAL’s short question and server token counts."],
+      ["tokenizer","Tokenizer",[["granite4","ibm-granite/granite-4.0-micro"],["auto","HAL model mapping"]],"The upstream example specifies IBM’s Granite tokenizer. HAL model mapping selects the locally configured tokenizer for the chosen model."]]) {
+      const field=document.createElement("label"),select=document.createElement("select"),hint=document.createElement("span");
+      hint.textContent=" ⓘ"; hint.title=help; hint.tabIndex=0; select.id="aiperf-"+key;
+      for (const [value,text] of options) select.add(new Option(text,value));
+      field.append(title,hint,select); group.append(field);
+    }
     group.append(label,quick); by("aiperf-max_tokens").placeholder="Model default";
   }
-  by("aiperf-short").disabled=!active;
+  for (const key of ["workload","tokenizer","short"]) by("aiperf-"+key).disabled=!active;
   by("aiperf-streaming").disabled=!active;
   for (const key of Object.keys(aiFields)) {
     by("aiperf-"+key).disabled=!active;
@@ -725,7 +733,9 @@ function sharedChoices() {
   if (aiperf) {
     if (!aiActive && !aiReplay) {
       for (const [key,[,value]] of Object.entries(aiFields)) by("aiperf-"+key).value=value;
-      by("aiperf-streaming").checked=false; count.value="";
+      by("aiperf-streaming").checked=true; count.value="10";
+      by("aiperf-workload").value="synthetic"; by("aiperf-tokenizer").value="granite4";
+      by("cooldown").value="0";
     }
     if (!gpu.querySelector('option[value="server"]')) gpu.add(new Option("Ollama auto","server"));
     if (!backend.querySelector('option[value="ollama"]')) backend.add(new Option("Ollama endpoint","ollama"));
@@ -773,8 +783,8 @@ function sharedChoices() {
       }).catch(error=>message(error.message,true)).finally(()=>{aiPending=null;});
     }
     if (aiModels && JSON.stringify(Array.from(model.options,o=>o.value))!==JSON.stringify(["",...aiModels])) {
-      const previous=aiReplay?.model || "";
-      model.replaceChildren(new Option("Select a model",""),...aiModels.map(name=>new Option(name,name)));
+      const previous=aiReplay?.model || "granite4:350m";
+      model.replaceChildren(new Option(aiModels.includes("granite4:350m") ? "Select a model" : "Install granite4:350m or select a model",""),...aiModels.map(name=>new Option(name,name)));
       if (aiModels.includes(previous)) model.value=previous;
     }
     extra.hidden=true;
@@ -795,6 +805,8 @@ function sharedChoices() {
     if (aiReplay && aiModels) {
       if (aiModels.includes(aiReplay.model)) model.value=aiReplay.model;
       const seconds=aiReplay.measurement_seconds || 0;
+      by("aiperf-workload").value=aiReplay.settings?.workload ?? "fixed";
+      by("aiperf-tokenizer").value=aiReplay.settings?.tokenizer ?? "auto";
       const legacy=aiReplay.settings?.streaming===undefined;
       by("aiperf-streaming").checked=aiReplay.settings?.streaming ?? true;
       count.value=aiReplay.settings?.request_count ?? (legacy && !seconds ? 3 : "");
@@ -1050,6 +1062,8 @@ form.onsubmit = async event => {
     const seconds=custom ? Math.round(Number(by("minutes").value)*Number(by("aiperf-units").value)) : Number(by("duration").value);
     if (!Number.isSafeInteger(seconds) || seconds < (custom ? 1 : 0)) return message("Enter at least one second.",true);
     const settings=Object.fromEntries(Object.entries(aiFields).map(([key])=>[key,Number(by("aiperf-"+key).value)]));
+    settings.workload=by("aiperf-workload").value;
+    settings.tokenizer=by("aiperf-tokenizer").value;
     settings.streaming=by("aiperf-streaming").checked;
     if (!by("aiperf-max_tokens").value) delete settings.max_tokens;
     const count=by("measurementRequests");
