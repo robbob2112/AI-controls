@@ -229,7 +229,7 @@ function render(data){
  if(!data.running.length)cell(running.insertRow(),'No tests running.');
  for(const item of data.running){
   const row=running.insertRow();
-  cell(row,[item.job.model||item.job.kind,item.job.gpu,item.job.parallel?'Overlap enabled':''].filter(Boolean).join(' · '));
+  cell(row,'').append(parameterButton([item.job.model||item.job.kind,item.job.gpu,item.job.parallel?'Overlap enabled':''].filter(Boolean).join(' · '),item.job));
   cell(row,item.status);cell(row,elapsed(item.started));
   cell(row,item.eta?when(item.eta)+' · '+item.eta_mode:'Waiting for enough data');
   const stop=action(item.terminating?'Stopping…':'Terminate',()=>{
@@ -243,7 +243,8 @@ function render(data){
  if(!data.pending.length)cell(pending.insertRow(),'No pending tests.');
  for(const [index,item] of data.pending.entries()){
   const row=pending.insertRow();
-  cell(row,item.file);cell(row,[item.model||item.kind,item.profile,item.gpu,item.parallel?'Overlap enabled':''].filter(Boolean).join(' · '));
+  const {file,token,...parameters}=item;
+  cell(row,file);cell(row,'').append(parameterButton([item.model||item.kind,item.profile,item.gpu,item.parallel?'Overlap enabled':''].filter(Boolean).join(' · '),parameters));
   cell(row,item.not_before?when(Date.parse(item.not_before)/1000):'Eligible now');
   const controls=cell(row,'');controls.className='actions';
   controls.append(action('Up',()=>mutate({op:'reorder',file:item.file,direction:'up'}),!data.editable||index===0),
@@ -251,6 +252,32 @@ function render(data){
    action('Terminate',()=>mutate({op:'terminate-pending',file:item.file,token:item.token}),!data.editable));
  }
 }
+function parameterButton(name, parameters) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = name;
+  button.title = "View test parameters as JSON";
+  button.onclick = () => {
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-label", "Test parameters");
+    dialog.style.maxWidth = "min(90vw, 75ch)";
+    const heading = document.createElement("h2");
+    heading.textContent = name;
+    const json = document.createElement("pre");
+    json.style.cssText = "max-height:60vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";
+    json.textContent = JSON.stringify(parameters, null, 2);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    close.onclick = () => dialog.close();
+    dialog.addEventListener("close", () => dialog.remove(), {once:true});
+    dialog.append(heading, json, close);
+    document.body.append(dialog);
+    dialog.showModal();
+  };
+  return button;
+}
+
 async function refresh(){
  if(reading)return;
  reading=true;

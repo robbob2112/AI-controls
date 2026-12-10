@@ -153,12 +153,39 @@ function testSettings(job, state) {
   return settings.join(" · ");
 }
 
+function parameterButton(name, parameters) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = name;
+  button.title = "View test parameters as JSON";
+  button.onclick = () => {
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-label", "Test parameters");
+    dialog.style.maxWidth = "min(90vw, 75ch)";
+    const heading = document.createElement("h2");
+    heading.textContent = name;
+    const json = document.createElement("pre");
+    json.style.cssText = "max-height:60vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";
+    json.textContent = JSON.stringify(parameters, null, 2);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    close.onclick = () => dialog.close();
+    dialog.addEventListener("close", () => dialog.remove(), {once:true});
+    dialog.append(heading, json, close);
+    document.body.append(dialog);
+    dialog.showModal();
+  };
+  return button;
+}
+
 function renderQueue(state) {
   const {current, pending} = state;
   const running = current.status === "running";
   const activeDescription = running ? testDescription(current, state) : "";
   const activeSettings = running ? testSettings(current, state) : "";
-  by("run-test").textContent = activeDescription;
+  by("run-test").replaceChildren();
+  if (running) by("run-test").append(parameterButton(activeDescription, current));
   by("run-test").hidden = !activeDescription;
   by("run-settings").textContent = activeSettings;
   by("run-settings").hidden = !activeSettings;
@@ -171,7 +198,7 @@ function renderQueue(state) {
   by("queue-rows").replaceChildren(...pending.map((job, index) => {
     const row = document.createElement("tr");
     const test = row.insertCell();
-    test.textContent = testDescription(job, state);
+    test.append(parameterButton(testDescription(job, state), job));
     const settings = testSettings(job, state);
     if (settings) {
       const detail = document.createElement("div");
