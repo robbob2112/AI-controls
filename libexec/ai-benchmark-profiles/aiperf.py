@@ -52,9 +52,9 @@ def run(model, evidence, seconds=0, settings=None):
     export = json.loads((evidence / "aiperf.json").read_text())
     count = int(export["completed_request_count"]["avg"])
     duration = f"{seconds} s timed" if seconds else "Quick test"
-    settings = f"{duration} · Median first token {first:g} ms · request {latency:g} ms · {count} completed requests, {settings['max_tokens']}-token cap"
+    summary = f"{duration} · Median first token {first:g} ms · request {latency:g} ms · {count} completed requests, {settings['max_tokens']}-token cap"
     return {"rows": [{"model": model, "gpu": "Ollama auto", "backend": "AIPerf",
-                      "streams": settings["concurrency"], "rate": rate, "settings": settings}],
+                      "streams": settings["concurrency"], "rate": rate, "settings": summary}],
             "aiperf": {"ttft_ms": first, "request_ms": latency, "output_tokens_per_s": rate,
                        "requested_seconds": seconds or None, "completed_requests": count,
                        "effective_settings": settings,
