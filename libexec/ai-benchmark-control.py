@@ -147,7 +147,7 @@ def build_entries(data,gpu,placement):
             raise ValueError('Enter a positive measurement duration or choose the quick test')
         job = {'version': 1, 'kind': 'benchmark', 'profile': 'aiperf',
                'model': model, 'gpu': 'server', 'timeout_seconds': seconds + 600,
-               'label': 'AIPerf streaming chat'}
+               'label': 'AIPerf chat'}
         if 'settings' in data:
             job['settings'] = data['settings']
         if seconds:

@@ -112,7 +112,7 @@ function configureDuration(fixed){
 
   if (durationSuite !== fixed) {
    durationSuite = fixed;
-   select.replaceChildren(...[['10','10 seconds'],['0','No time limit'],['60','1 minute'],['300','5 minutes'],['3600','1 hour'],['custom','Custom…']].map(([v,t])=>new Option(t,v)));
+   select.replaceChildren(...[['0','No time limit'],['10','10 seconds'],['60','1 minute'],['300','5 minutes'],['3600','1 hour'],['custom','Custom…']].map(([v,t])=>new Option(t,v)));
    minutes.min='0'; units.value='60'; minutes.removeAttribute('max'); minutes.value=1;
   }
   el('timeLabel').textContent='Time limit';
@@ -404,7 +404,7 @@ const known = [
 ];
 const standard = new Map(known.map(item => [item[0], item]));
 for (const [key,label] of known) suite.add(new Option(label, key));
-suite.add(new Option("AIPerf · streaming chat", "aiperf"));
+suite.add(new Option("AIPerf · chat", "aiperf"));
 suite.add(new Option("NormieBench · five workloads", "normiebench"));
 const backend = by("backend");
 backend.add(new Option("CPU", "cpu"));
@@ -616,8 +616,8 @@ let aiModels, aiPending, aiCurrentModel = "", aiInfo;
 let aiActive = false;
 const aiFields = {
   concurrency:["Concurrent requests",1,1],
-  warmup:["Warmup requests",1,0],
-  max_tokens:["Maximum output tokens",64,1]
+  warmup:["Warmup requests",0,0],
+  max_tokens:["Maximum output tokens","",1]
 };
 function requestControls(active) {
   const advanced=by("advanced");
@@ -636,10 +636,20 @@ function requestControls(active) {
       for (const value of presets[key]) choices.append(new Option(String(value),String(value)));
       input.setAttribute("list",choices.id);
       const help=document.createElement("span"); help.textContent="ⓘ"; help.tabIndex=0;
-      help.title="AIPerf uses this setting for streaming requests. Its default is "+defaultValue+". Other test suites use their own workload settings.";
+      help.title="AIPerf uses this setting for streaming requests. Its default is "+(defaultValue===""?"model-defined":defaultValue)+". Other test suites use their own workload settings.";
       header.append(label,help); field.append(header,input,choices); group.append(field);
     }
   }
+  if (!by("aiperf-streaming")) {
+    const label=document.createElement("label"), input=document.createElement("input");
+    input.type="checkbox"; input.id="aiperf-streaming"; label.append(input," Stream responses");
+    const quick=document.createElement("button"); quick.type="button"; quick.id="aiperf-short";
+    quick.textContent="Use 1 request and 10 seconds";
+    quick.onclick=()=>{by("measurementRequests").value="1"; by("duration").value="10"; configureDuration("aiperf");};
+    group.append(label,quick); by("aiperf-max_tokens").placeholder="Model default";
+  }
+  by("aiperf-short").disabled=!active;
+  by("aiperf-streaming").disabled=!active;
   for (const key of Object.keys(aiFields)) {
     by("aiperf-"+key).disabled=!active;
     if (!active) by("aiperf-"+key).parentElement.querySelector("button")?.remove();
@@ -689,7 +699,7 @@ function sharedChoices() {
     field.textContent="Number of requests";
     field.title="Maximum measured requests. Warmup requests are counted separately. Leave blank for a time-only AIPerf run.";
     count=document.createElement("input"); count.id="measurementRequests"; count.type="number";
-    count.min="1"; count.step="1"; count.value="1"; field.append(count);
+    count.min="1"; count.step="1"; count.placeholder="Automatic"; field.append(count);
     by("duration").closest(".settingField, label").before(field);
   }
   count.disabled=!aiperf;
@@ -713,9 +723,14 @@ function sharedChoices() {
   by("advanced").hidden=special && !aiperf;
   requestControls(aiperf);
   if (aiperf) {
+    if (!aiActive && !aiReplay) {
+      for (const [key,[,value]] of Object.entries(aiFields)) by("aiperf-"+key).value=value;
+      by("aiperf-streaming").checked=false; count.value="";
+    }
     if (!gpu.querySelector('option[value="server"]')) gpu.add(new Option("Ollama auto","server"));
     if (!backend.querySelector('option[value="ollama"]')) backend.add(new Option("Ollama endpoint","ollama"));
     if (aiReplay && aiModels) gpu.value=aiReplay.gpu || "server";
+    if (!aiActive && !aiReplay) gpu.value="server";
     const auto=gpu.value==="server";
     if (auto) backend.value="ollama";
     else if (aiReplay?.backend) backend.value=aiReplay.backend;
@@ -757,9 +772,9 @@ function sharedChoices() {
         aiModels=data.models; if (suite.value==="aiperf") sharedChoices();
       }).catch(error=>message(error.message,true)).finally(()=>{aiPending=null;});
     }
-    if (aiModels && JSON.stringify(Array.from(model.options,o=>o.value))!==JSON.stringify(aiModels)) {
-      const previous=aiReplay?.model || model.value;
-      model.replaceChildren(...aiModels.map(name=>new Option(name,name)));
+    if (aiModels && JSON.stringify(Array.from(model.options,o=>o.value))!==JSON.stringify(["",...aiModels])) {
+      const previous=aiReplay?.model || "";
+      model.replaceChildren(new Option("Select a model",""),...aiModels.map(name=>new Option(name,name)));
       if (aiModels.includes(previous)) model.value=previous;
     }
     extra.hidden=true;
@@ -780,12 +795,14 @@ function sharedChoices() {
     if (aiReplay && aiModels) {
       if (aiModels.includes(aiReplay.model)) model.value=aiReplay.model;
       const seconds=aiReplay.measurement_seconds || 0;
-      count.value=aiReplay.settings?.request_count ?? (seconds ? "" : 3);
+      const legacy=aiReplay.settings?.streaming===undefined;
+      by("aiperf-streaming").checked=aiReplay.settings?.streaming ?? true;
+      count.value=aiReplay.settings?.request_count ?? (legacy && !seconds ? 3 : "");
       const duration=by("duration");
       duration.value=Array.from(duration.options,o=>o.value).includes(String(seconds)) ? String(seconds) : "custom";
       configureDuration("aiperf");
       if (duration.value==="custom") { by("minutes").value=seconds; by("aiperf-units").value="1"; }
-      for (const [key,[,defaultValue]] of Object.entries(aiFields)) by("aiperf-"+key).value=aiReplay.settings?.[key] ?? defaultValue;
+      for (const [key,[,defaultValue]] of Object.entries(aiFields)) by("aiperf-"+key).value=aiReplay.settings?.[key] ?? (legacy && key==="max_tokens" ? 64 : legacy && key==="warmup" ? 1 : defaultValue);
       for (const field of by("advanced").querySelectorAll("select")) setTuning(field,aiReplay.tuning?.[field.name]);
       by("parallel").checked=!!aiReplay.parallel;
       fanOverride.checked=!!aiReplay.fan_percent;
@@ -1033,11 +1050,13 @@ form.onsubmit = async event => {
     const seconds=custom ? Math.round(Number(by("minutes").value)*Number(by("aiperf-units").value)) : Number(by("duration").value);
     if (!Number.isSafeInteger(seconds) || seconds < (custom ? 1 : 0)) return message("Enter at least one second.",true);
     const settings=Object.fromEntries(Object.entries(aiFields).map(([key])=>[key,Number(by("aiperf-"+key).value)]));
+    settings.streaming=by("aiperf-streaming").checked;
+    if (!by("aiperf-max_tokens").value) delete settings.max_tokens;
     const count=by("measurementRequests");
     if (count.value!=="") {
       if (!Number.isSafeInteger(count.valueAsNumber) || count.valueAsNumber<1) return message("Enter a positive whole number of requests.",true);
       settings.request_count=count.valueAsNumber;
-    } else if (!seconds) return message("Enter a request count or a time limit.",true);
+    }
     return mutate({op:"create",suite:"aiperf",model:model.value,placement,seconds,settings,gpu:gpu.value,backend:backend.value,tuning:readTuning(),
       parallel:!by("parallel").disabled && by("parallel").checked,cooldown:Number(by("cooldown").value)>0,
       cooldown_seconds:60*Number(by("cooldown").value),

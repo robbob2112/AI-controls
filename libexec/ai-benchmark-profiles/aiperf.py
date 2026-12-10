@@ -21,7 +21,9 @@ PROMPT = "Explain in plain English how a graphics processor helps a language mod
 
 
 def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434", placement=None, tuning=None):
-    settings = {"concurrency":1, "warmup":1, "max_tokens":64, **(settings or {})}
+    legacy = "streaming" not in (settings or {})
+    settings = {"concurrency":1, "warmup":1 if legacy else 0,
+                **({"max_tokens":64} if legacy else {}), **(settings or {})}
     tokenizer = ROOT / "tokenizers" / TOKENIZERS.get(model, "qwen2.5")
     with tempfile.TemporaryDirectory(prefix="aiperf-") as scratch:
         folder = Path(scratch)
@@ -30,11 +32,14 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
         (folder / "prompt.jsonl").write_text(json.dumps({"text": PROMPT}) + "\n")
         args = [str(ROOT / "bin/aiperf"), "profile", "--model", model,
                 "--url", url, "--endpoint-type", "chat",
-                "--streaming", "--use-server-token-count", "--tokenizer", str(tokenizer),
+                "--use-server-token-count", "--tokenizer", str(tokenizer),
                 "--input-file", "prompt.jsonl", "--custom-dataset-type", "single_turn",
-                "--extra-inputs", "max_tokens:"+str(settings["max_tokens"]),
                 "--concurrency", str(settings["concurrency"]),
                 "--artifact-dir", "profile", "--ui", "none"]
+        if settings.get("streaming", True):
+            args.append("--streaming")
+        if "max_tokens" in settings:
+            args.extend(["--extra-inputs", "max_tokens:"+str(settings["max_tokens"])])
         for key in ("temperature","seed"):
             if key in (tuning or {}):
                 args.extend(["--extra-inputs", f"{key}:{tuning[key]}"])
@@ -42,7 +47,7 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
             args.extend(["--warmup-request-count", str(settings["warmup"])])
         if seconds:
             args.extend(["--benchmark-duration", str(seconds)])
-        count = settings.get("request_count", None if seconds else 3)
+        count = settings.get("request_count", 3 if legacy and not seconds else None)
         if count is not None:
             args.extend(["--request-count", str(count)])
         subprocess.run(args, cwd=folder, user=user.pw_uid, group=user.pw_gid,
@@ -53,7 +58,7 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
             metrics = {row["Metric"]: row["p50"] for row in csv.DictReader(source)}
         rate = float(metrics["E2E Output Token Throughput (tokens/sec/user)"])
         latency = float(metrics["Request Latency (ms)"])
-        first = float(metrics["Time to First Token (ms)"])
+        first = float(metrics["Time to First Token (ms)"]) if settings.get("streaming", True) else None
         shutil.copyfile(artifact, evidence / "aiperf.csv")
         shutil.copyfile(folder / "profile/profile_export_aiperf.json", evidence / "aiperf.json")
     if not placement:
@@ -61,8 +66,9 @@ def run(model, evidence, seconds=0, settings=None, url="http://127.0.0.1:11434",
             placement = next((m for m in json.load(response)["models"] if m["name"] == model), {})
     export = json.loads((evidence / "aiperf.json").read_text())
     count = int(export["completed_request_count"]["avg"])
-    duration = f"{seconds} s timed" if seconds else "Quick test"
-    summary = f"{duration} · Median first token {first:g} ms · request {latency:g} ms · {count} completed requests, {settings['max_tokens']}-token cap"
+    summary = f"Median request {latency:g} ms · {count} completed requests"
+    if first is not None:
+        summary += f" · Median first token {first:g} ms"
     return {"rows": [{"model": model, "gpu": placement.get("pci","Ollama auto"), "backend": "AIPerf / "+placement.get("backend","Ollama"),
                       "streams": settings["concurrency"], "rate": rate, "settings": summary}],
             "aiperf": {"ttft_ms": first, "request_ms": latency, "output_tokens_per_s": rate,
