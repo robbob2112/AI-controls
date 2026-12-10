@@ -113,9 +113,17 @@ def validate(spec):
                     for key, value in settings.items()):
                 raise ValueError('Invalid AIPerf request settings')
             seconds = spec.get('measurement_seconds', 0)
-            if (set(spec) - {'version','kind','profile','label','model','gpu','timeout_seconds','pair_id','not_before','measurement_seconds','settings'}
+            pinned = spec.get('gpu') in ('b65','b65-1')
+            runner_keys = {'backend','weight_digest','tuning','parallel','fan_percent'} if pinned else set()
+            if pinned:
+                if spec.get('backend') not in ('vulkan','sycl') or not re.fullmatch('[0-9a-f]{64}',spec.get('weight_digest','')):
+                    raise ValueError('Invalid AIPerf runner or model weights')
+                if type(spec.get('parallel',False)) is not bool:
+                    raise ValueError('Invalid overlap setting')
+                ai_bench_tuning.validate(spec.get('tuning',{}),'b65-sycl-hours' if spec['backend']=='sycl' else 'b65-vulkan-hours',spec['gpu'])
+            if (set(spec) - runner_keys - {'version','kind','profile','label','model','gpu','timeout_seconds','pair_id','not_before','measurement_seconds','settings'}
                     or type(seconds) is not int or seconds < 0
-                    or spec.get('timeout_seconds') != seconds + 600 or spec.get('gpu') != 'server'
+                    or spec.get('timeout_seconds') != seconds + 600 or (not pinned and spec.get('gpu') != 'server')
                     or not isinstance(spec.get('model'), str) or not spec['model'] or spec['model'].startswith('-')):
                 raise ValueError('Invalid AIPerf model or duration')
             return

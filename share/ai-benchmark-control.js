@@ -422,7 +422,7 @@ function fanTuning() {
 }
 
 const originalMutate = mutate;
-mutate = details => originalMutate(details.op === "create" && suite.value !== "aiperf" && fanOverride.checked ?
+mutate = details => originalMutate(details.op === "create" && fanOverride.checked ?
   {...details,...fanTuning(),parallel:false} : details);
 const knobs = ["threads","batch","microbatch","flash","kv","gpu_layers","load_mode","sycl_graph","sycl_xmx"];
 const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed","max_tokens"];
@@ -669,11 +669,11 @@ function showAiSettings() {
     const values = preset.flags?.join(" ") || Object.entries(preset.tuning || {}).map(([k,v])=>k+"="+v).join(", ");
     return values ? [source+" / "+engine+": "+values] : [];
   });
-  note.textContent = "Ollama auto. "+
+  note.textContent = ""+
     (!supported ? "This model does not support chat completions. " : "")+
-    (aiInfo?.parameters ? "Model defaults: "+aiInfo.parameters.trim().replace(/\n/g,", ")+". " : "")+
+
     (references.length ? "Saved settings from other benchmarks (reference only): "+references.join("; ")+". " : "")+
-    "GPU placement and engine tuning are managed by the serving endpoint.";
+    (gpu.value==="server" ? "Ollama selects the GPU and engine settings." : "AIPerf measures the dedicated runner on the selected GPU.");
   by("createButton").disabled = !state?.editable || !name || !supported || !aiInfo;
 }
 function sharedChoices() {
@@ -701,34 +701,44 @@ function sharedChoices() {
   by("advanced").hidden=special && !aiperf;
   requestControls(aiperf);
   if (aiperf) {
-    // Keep the standard form intact while the benchmark runs against Ollama.
-    if (!aiActive) {
-      for (const [field,label] of [[gpu,"Ollama auto"],[backend,"Ollama endpoint"],[by("cooldown"),"None"]]) {
-        field.dataset.beforeAiperf=field.value;
-        field.add(new Option(label,"aiperf-auto"));
-        field.value="aiperf-auto"; field.disabled=true;
-      }
-      if (!by("advanced").children.length) {
-        const options=state?.options || {};
-        for (const key of ["context","threads","batch","flash","kv","temperature","seed"]) {
-          if (!(key in options)) continue;
-          const label=document.createElement("label"); label.textContent=labels[key]||key;
-          const select=document.createElement("select"); select.name=key;
-          select.add(new Option("Backend default","")); label.append(select); by("advanced").append(label);
-        }
-      }
-    }
-    by("advanced").querySelectorAll("select").forEach(field=>{
-      field.disabled=true; field.title="Ollama manages this engine setting for the streaming endpoint.";
-    });
+    if (!gpu.querySelector('option[value="server"]')) gpu.add(new Option("Ollama auto","server"));
+    if (!backend.querySelector('option[value="ollama"]')) backend.add(new Option("Ollama endpoint","ollama"));
+    if (aiReplay && aiModels) gpu.value=aiReplay.gpu || "server";
+    const auto=gpu.value==="server";
+    if (auto) backend.value="ollama";
+    else if (aiReplay?.backend) backend.value=aiReplay.backend;
+    for (const option of gpu.options) option.disabled=!["b65","b65-1","compare","server"].includes(option.value);
+    if (!gpu.value || gpu.selectedOptions[0].disabled) gpu.value="b65";
+    for (const option of backend.options) option.disabled=auto ? option.value!=="ollama" : !["vulkan","sycl"].includes(option.value);
+    if (!backend.value || backend.selectedOptions[0].disabled) backend.value="vulkan";
+    gpu.disabled=false; backend.disabled=false; suite.disabled=false;
     by("parallel").closest("label").hidden=false;
-    by("parallel").disabled=true;
-    by("parallel").title="AIPerf cannot reserve a second GPU on the automatic Ollama endpoint.";
-    for (const id of ["optimize-model","benchmark-fan-override","benchmark-fan-percent"]) {
-      const field=by(id); if (!field) continue;
-      if (!aiActive) field.dataset.previousDisabled=String(field.disabled);
-      field.disabled=true; field.title="This control requires a benchmark with an explicitly assigned GPU.";
+    by("parallel").disabled=fanOverride.checked;
+    by("cooldown").disabled=false;
+    const old=readTuning();
+    const signature=backend.value;
+    if (!aiActive || by("advanced").dataset.aiEngine!==signature) {
+      by("advanced").replaceChildren();
+      for (const [key,values] of Object.entries(state?.options||{})) {
+        if (key==="radeon_compute" || (backend.value!=="sycl" && ["microbatch","sycl_xmx","sycl_graph"].includes(key))) continue;
+        const field=document.createElement("div"),header=document.createElement("div"),label=document.createElement("label");
+        field.className="settingField"; header.className="settingLabel";
+        const select=document.createElement("select"); select.name=key; select.id="tuning-"+key;
+        label.htmlFor=select.id; label.textContent=labels[key]||key;
+        const defaults={context:8192,threads:8,batch:512,flash:"auto",kv:"f16",microbatch:512};
+        select.add(new Option(key in defaults ? defaults[key]+" (default)" : "Runner default",""));
+        for (const value of values) select.add(new Option(String(value),JSON.stringify(value)));
+        setTuning(select,old[key]); header.append(label); appendHelp(header,key);
+        field.append(header,select); by("advanced").append(field);
+      }
+      by("advanced").dataset.aiEngine=signature;
     }
+    for (const select of by("advanced").querySelectorAll("select")) select.disabled=auto;
+    by("parallel").disabled=auto || fanOverride.checked;
+    by("cooldown").disabled=auto;
+    fanOverride.disabled=auto;
+    if (auto) fanOverride.checked=false;
+    by("optimize-model").disabled=auto || !state?.editable;
     aiActive = true;
     if (!aiModels && !aiPending) {
       aiPending = api({op:"aiperf-models"}).then(data=>{
@@ -763,6 +773,10 @@ function sharedChoices() {
       configureDuration("aiperf");
       if (duration.value==="custom") { by("minutes").value=seconds; by("aiperf-units").value="1"; }
       for (const [key,[,defaultValue]] of Object.entries(aiFields)) by("aiperf-"+key).value=aiReplay.settings?.[key] ?? defaultValue;
+      for (const field of by("advanced").querySelectorAll("select")) setTuning(field,aiReplay.tuning?.[field.name]);
+      by("parallel").checked=!!aiReplay.parallel;
+      fanOverride.checked=!!aiReplay.fan_percent;
+      if (fanOverride.checked) fanPercent.value=String(aiReplay.fan_percent);
       aiReplay=null;
     }
     showAiSettings();
@@ -770,15 +784,9 @@ function sharedChoices() {
     return;
   }
   if (aiActive) {
-    for (const field of [gpu,backend,by("cooldown")]) {
-      field.querySelector('option[value="aiperf-auto"]')?.remove();
-      field.value=field.dataset.beforeAiperf; field.disabled=false;
-    }
-    for (const id of ["optimize-model","benchmark-fan-override","benchmark-fan-percent"]) {
-      const field=by(id); if (!field) continue;
-      field.disabled=field.dataset.previousDisabled==="true"; field.removeAttribute("title");
-    }
-    by("parallel").removeAttribute("title");
+    gpu.querySelector('option[value="server"]')?.remove();
+    backend.querySelector('option[value="ollama"]')?.remove();
+    fanOverride.disabled=false;
     aiActive=false; aiModels=null; aiCurrentModel=""; aiInfo=null;
     if (by("aiperf-settings")) by("aiperf-settings").hidden=true;
     const previous=model.value;
@@ -1012,7 +1020,9 @@ form.onsubmit = async event => {
     const seconds=custom ? Math.round(Number(by("minutes").value)*Number(by("aiperf-units").value)) : Number(by("duration").value);
     if (!Number.isSafeInteger(seconds) || seconds < (custom ? 1 : 0)) return message("Enter at least one second.",true);
     const settings=Object.fromEntries(Object.entries(aiFields).map(([key])=>[key,Number(by("aiperf-"+key).value)]));
-    return mutate({op:"create",suite:"aiperf",model:model.value,placement,seconds,settings,
+    return mutate({op:"create",suite:"aiperf",model:model.value,placement,seconds,settings,gpu:gpu.value,backend:backend.value,tuning:readTuning(),
+      parallel:!by("parallel").disabled && by("parallel").checked,cooldown:Number(by("cooldown").value)>0,
+      cooldown_seconds:60*Number(by("cooldown").value),
       not_before:placement==="now"?null:scheduled(by("schedule").value)});
   }
   if (suite.value!=="normiebench" && !standard.has(suite.value)) {

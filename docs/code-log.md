@@ -113,3 +113,7 @@ Added the Windows bootstrap for shared Chat and Model Control, selectable Vulkan
 AIPerf now reuses the standard model, duration and queue-placement controls. The queue validates installed models against Ollama capabilities, supports timed runs and records effective settings. The form identifies saved benchmark settings by source.
 
 AIPerf now preserves the standard benchmark fields. Request concurrency, warmups and output length appear in the shared advanced settings for every suite. Controls without runner support remain visible and disabled. Browser checks cover timed, fixed, NormieBench, HumanEval+ and AIPerf selections.
+
+## 2026-12-10 — AIPerf device selection
+
+Connected the shared benchmark form to per-card Vulkan and SYCL runners, including queue placement, cooldown, fan and engine settings. Retained the Ollama endpoint for compatibility. Verified separate Arc devices with Qwen2.5 and the Ollama route with Qwen4.

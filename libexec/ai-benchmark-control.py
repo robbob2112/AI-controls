@@ -154,8 +154,24 @@ def build_entries(data,gpu,placement):
             job['measurement_seconds'] = seconds
         if placement != 'now' and data.get('not_before'):
             job['not_before'] = data['not_before']
+        pair = uuid.uuid4().hex
+        if gpu is not None and gpu != 'server':
+            if gpu not in ('b65','b65-1') or data.get('backend') not in ('vulkan','sycl'):
+                raise ValueError('Choose a supported physical GPU and backend')
+            digest = next(item['digest'] for item in tags if item['name']==model)
+            job.update(gpu=gpu, backend=data['backend'], tuning=data.get('tuning',{}),
+                       weight_digest=model_weight(model,digest), pair_id=pair)
+            for key in ('parallel','fan_percent'):
+                if key in data: job[key]=data[key]
         worker.validate(job)
-        return [(Q.pending / ('new-aiperf-' + uuid.uuid4().hex + '.json'), job)]
+        entries=[(Q.pending/('new-aiperf-'+pair[:10]+'.json'),job)]
+        if gpu in ('b65','b65-1') and data.get('cooldown'):
+            cool={'version':1,'kind':'cooldown','gpu':gpu,'pair_id':pair,'target_c':'previous-start',
+                  'timeout_seconds':data.get('cooldown_seconds',1800)}
+            if 'not_before' in job: cool['not_before']=job['not_before']
+            worker.validate(cool)
+            entries.append((Q.pending/('new-cooldown-'+pair[:10]+'.json'),cool))
+        return entries
     backend,suite=data.get('backend'),data.get('suite')
     profile=PROFILE_MAP.get((gpu,backend,suite))
     if profile is None:raise ValueError('This GPU, backend and suite combination is unsupported')
