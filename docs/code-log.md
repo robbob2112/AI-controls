@@ -130,3 +130,7 @@ Running jobs show elapsed and estimated remaining durations in HH:MM:SS. AIPerf 
 AIPerf queue runtime is now visible and editable separately from measurement duration. Automatic shows the effective limit, Custom accepts seconds, and Disabled removes the queue deadline and dedicated endpoint lifetime limit. Verified short custom expiry and disabled completion through HAL’s live queue.
 New AIPerf jobs default to a one-hour total queue runtime. The form and broker use 3600 seconds independently of measurement duration. Verified automatic, custom and disabled settings.
 Expanded the Optimize settings tooltip with platform-specific trial scheduling, screening, and winner selection. Verified hover and keyboard focus on both forms.
+
+## 2026-12-11 — Simple new conversations
+
+New conversation focuses the first question and sends it through the existing chat message path. Advanced expands routing, model, workspace and access settings while preserving the question. Verified both paths in Edge with a simulated chat API.

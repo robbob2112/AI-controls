@@ -695,8 +695,9 @@
         display: block;
         line-height: 1.4;
         opacity: 0.8;
-      }</style
-    ><meta name="ai-name" content="{{AI_NAME}}" /></head
+      }#firstQuestion { display: block; width: 100%; box-sizing: border-box; margin: .8rem 0; resize: vertical; }
+      main:has(#create:not([hidden])) > :is(.toolbar, #context) { display: none; }
+      </style><meta name="ai-name" content="{{AI_NAME}}" /></head
   ><body>
     <div id="compactBar"
       ><button id="toggleControls" type="button" aria-expanded="true">Controls</button
@@ -732,7 +733,9 @@
       <main
         ><form id="create" hidden
           ><h2>New conversation</h2
-          ><label
+          >
+          <button type="button" id="newAdvanced" aria-expanded="false" aria-controls="newOptions">Advanced</button>
+          <div id="newOptions" hidden><label
             >Name (optional)<input
               id="name"
               maxlength="200"
@@ -761,8 +764,11 @@
           ><fieldset
             ><legend>Conversation access</legend
             ><div id="createPermissions" class="accessGrid"></div></fieldset
-          ><div class="actions"
-            ><button id="createButton">Create</button
+          >
+          </div>
+          <textarea id="firstQuestion" aria-label="Ask a question" placeholder="Ask a question" rows="2" required></textarea>
+          <p id="createError" role="alert" hidden></p><div class="actions"
+            ><button id="createButton">Send</button
             ><button type="button" id="cancel">Cancel</button></div
           ></form
         >
@@ -1719,7 +1725,15 @@ function searchSourceLink(url,title){
       $("new").onclick = () => {
         creationView(true);
         $("create").hidden = false;
-        $("name").focus();
+        $("newOptions").hidden = true;
+        $("newAdvanced").setAttribute("aria-expanded", "false");
+        $("createError").hidden = true;
+        $("newRouting").value = "auto";
+        $("newGpu").value = "auto";
+        $("workspace").value = "";
+        $("name").value = "";
+        makeAccessPanel("createPermissions", defaultAccess);
+        $("firstQuestion").focus();
         refresh(true);
       };
       $("cancel").onclick = () => {
@@ -1727,24 +1741,36 @@ function searchSourceLink(url,title){
         creationView(false);
         refresh(true);
       };
+      $("newAdvanced").onclick = () => {
+        const options = $("newOptions");
+        options.hidden = !options.hidden;
+        $("newAdvanced").setAttribute("aria-expanded", String(!options.hidden));
+      };
+      $("firstQuestion").onkeydown = (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          $("create").requestSubmit();
+        }
+      };
       $("create").onsubmit = async (event) => {
         event.preventDefault();
+        const question = $("firstQuestion").value;
+        if (!question.trim() || $("createButton").disabled || busy) return;
         $("createButton").disabled = true;
+        $("createError").hidden = true;
         try {
           const result = await api({
-            op: "create",
-            name: $("name").value,
-            model: $("model").value,
-            routing: $("newRouting").value,
-            gpu_affinity: $("newGpu").value,
-            workspace: $("workspace").value,
-            permissions: readAccess("createPermissions"),
+            op: "create", name: $("name").value, model: $("model").value,
+            routing: $("newRouting").value, gpu_affinity: $("newGpu").value,
+            workspace: $("workspace").value, permissions: readAccess("createPermissions")
           });
-          $("create").hidden = true;
-          $("name").value = "";
-          $("newGpu").value = "auto";
+          sessionStorage.setItem("hal-draft:" + result.id, question);
+          $("firstQuestion").value = "";
           await choose(result.id);
+          if (current === result.id && !creating) $("compose").requestSubmit();
         } catch (error) {
+          $("createError").textContent = error.message;
+          $("createError").hidden = false;
           messageError(error);
         } finally {
           $("createButton").disabled = false;
